@@ -334,6 +334,10 @@ import locale from '@/locale';
 // 渐变背景两层之间的过渡时长，与 .gradient-layer 的 opacity transition 保持一致
 const GRADIENT_FADE_DURATION = 500;
 
+const electron =
+  process.env.IS_ELECTRON === true ? window.require('electron') : null;
+const ipcRenderer = electron?.ipcRenderer || null;
+
 export default {
   name: 'Lyrics',
   components: {
@@ -479,6 +483,18 @@ export default {
     'settings.lyricsBackground'() {
       this.getCoverColor();
     },
+    showLyrics(show) {
+      if (show) {
+        this.$store.commit('enableScrolling', false);
+      } else {
+        this.$store.commit('enableScrolling', true);
+        // Fullscreen is requested on documentElement, so it makes the whole
+        // window fullscreen. Since the only way to leave fullscreen from the
+        // UI lives on this page, closing it would leave the window stuck in
+        // fullscreen with no way out (minimize/restore stays fullscreen).
+        this.exitFullscreen();
+      }
+    },
   },
   created() {
     // 播放时间记忆化的缓存字段，逐帧都会读写，放在实例上可以避开 data 的响应式追踪
@@ -495,6 +511,13 @@ export default {
     this.getLyric();
     this.getCoverColor();
     this.initDate();
+    // Touch Bar 上报用的轮询与上一次上报的行号，逐帧读取不需要响应式
+    this.touchBarLyricsTimer = null;
+    this.touchBarLyricIndex = -1;
+    // 歌词页没打开时 AMLL 会停掉逐帧循环，Touch Bar 需要自己的一份进度轮询
+    if (process.env.IS_ELECTRON === true) {
+      this.startTouchBarLyrics();
+    }
     document.addEventListener('keydown', this.handleFullscreenKey);
     document.addEventListener('fullscreenchange', this.handleFullscreenChange);
   },
@@ -502,6 +525,7 @@ export default {
     if (this.timer) {
       clearInterval(this.timer);
     }
+    this.stopTouchBarLyrics();
     if (this.gradientSwapTimer) {
       clearTimeout(this.gradientSwapTimer);
       this.gradientSwapTimer = null;
@@ -514,6 +538,7 @@ export default {
       'fullscreenchange',
       this.handleFullscreenChange
     );
+    this.exitFullscreen();
   },
   methods: {
     ...mapMutations(['toggleLyrics', 'updateModal']),
@@ -549,9 +574,14 @@ export default {
     },
     fullscreen() {
       if (document.fullscreenElement) {
-        document.exitFullscreen();
+        this.exitFullscreen();
       } else {
         document.documentElement.requestFullscreen();
+      }
+    },
+    exitFullscreen() {
+      if (document.fullscreenElement) {
+        document.exitFullscreen();
       }
     },
     addToPlaylist() {
@@ -689,6 +719,31 @@ export default {
       copyLyric(
         withTranslation && translation ? `${content} ${translation}` : content
       );
+    },
+    // Touch Bar 的标签只能显示一行，按播放进度取当前行并上报第一行原文；
+    // 轮询频率按人眼对整行切换的敏感度取 100ms，不跟随渲染帧率
+    startTouchBarLyrics() {
+      if (!ipcRenderer) return;
+      this.touchBarLyricsTimer = setInterval(() => {
+        const progress = this.getPlaybackTime();
+        const index = this.lyric.findIndex((line, i) => {
+          const next = this.lyric[i + 1];
+          return (
+            progress >= line.startTime &&
+            (next ? progress < next.startTime : true)
+          );
+        });
+        if (index === this.touchBarLyricIndex) return;
+        this.touchBarLyricIndex = index;
+        ipcRenderer.send('updateLyric', {
+          lyric: index < 0 ? '' : getLyricLineContent(this.lyric[index]),
+        });
+      }, 100);
+    },
+    stopTouchBarLyrics() {
+      if (!this.touchBarLyricsTimer) return;
+      clearInterval(this.touchBarLyricsTimer);
+      this.touchBarLyricsTimer = null;
     },
     moveToFMTrash() {
       this.player.moveToFMTrash();

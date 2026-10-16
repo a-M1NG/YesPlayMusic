@@ -53,7 +53,8 @@
   - YouTube 音源需自行安装 `yt-dlp`。
 - ~~✔️ 每日自动签到（手机端和电脑端同时签到）~~
 - 🌚 Light/Dark Mode 自动切换
-- 👆 支持 Touch Bar
+- 👆 支持 Touch Bar 歌词显示
+  ![Library][touchbar-screenshot]
 - 🖥️ 支持 PWA，可在 Chrome/Edge 里点击地址栏右边的 ➕ 安装到电脑
 - 🟥 支持 Last.fm Scrobble
 - ☁️ 支持音乐云盘
@@ -292,12 +293,13 @@ API 源代码来自 [Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryif
 [library-screenshot]: images/library.png
 [library-dark-screenshot]: images/library-dark.png
 [search-screenshot]: images/search.png
+[touchbar-screenshot]: images/touchbar.png
 
 ---
 
 ## 🎤 AMLL 歌词整合
 
-本仓库是 [qier222/YesPlayMusic](https://github.com/qier222/YesPlayMusic) 的分支，歌词整合的改动都落在 `master` 上，合并前的上游状态是 `df075cc`。
+本仓库是 [qier222/YesPlayMusic](https://github.com/qier222/YesPlayMusic) 的分支，歌词整合的改动都落在 `master` 上，最初基于的上游提交是 `df075cc`，当前已经合入上游 `5d5fa23`。
 
 这次整合做的事情：
 
@@ -334,7 +336,7 @@ npx vue-cli-service electron:build -p never -l    # Linux
 
 macOS 目标要产出哪些架构由 [vue.config.js](vue.config.js) 里 `mac.target` 的 `arch` 列表决定，当前是 x64、arm64、universal 三种，命令行的 `--arm64` 这类参数只会追加、不会收窄；本地只想出一种时把那个列表改小。
 
-项目要求 Node 22.12 以上，`.nvmrc` 与 devenv 都用 Node 22：`@applemusic-like-lyrics/core` 把测试工具 `vitest` 4 列为运行时依赖，它要求 Node 20 以上，Node 16 完成不了安装；`resolutions` 里把 `@vue/cli-shared-utils` 钉住的 `@achrinza/node-ipc` 9.2.2 提到 9.2.10，那个版本的 `engines` 只声明到 Node 17。webpack 4 的压缩环节在 Node 17 以上需要 `NODE_OPTIONS=--openssl-legacy-provider`，工作流里已经设置。electron-builder 默认从 GitHub 下载对应版本的 Electron，网络不通时可以先把压缩包放进一个本地目录，再用 `ELECTRON_CACHE=<目录>` 指过去。
+项目要求 Node 22.12 以上，`.nvmrc` 里锁的是 Node 22：`@applemusic-like-lyrics/core` 把测试工具 `vitest` 4 列为运行时依赖，它要求 Node 20 以上，Node 16 完成不了安装；`resolutions` 里把 `@vue/cli-shared-utils` 钉住的 `@achrinza/node-ipc` 9.2.2 提到 9.2.10，那个版本的 `engines` 只声明到 Node 17。webpack 4 的压缩环节在 Node 17 以上需要 `NODE_OPTIONS=--openssl-legacy-provider`，工作流里已经设置。electron-builder 默认从 GitHub 下载对应版本的 Electron，网络不通时可以先把压缩包放进一个本地目录，再用 `ELECTRON_CACHE=<目录>` 指过去。
 
 产物在 `dist_electron/`。macOS 上应用未签名，首次打开需要在 Finder 里右键选择「打开」。
 
