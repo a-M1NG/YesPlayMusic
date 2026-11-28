@@ -41,3 +41,24 @@ vercel.json
 # 本地开发暂存：electron 离线打包缓存、歌词语料、验证产物与配置目录
 # 这些内容由 tools/amll 下的脚本使用，体积较大，不进入版本管理
 /.dev/
+
+# 本地临时脚本与验证产物
+/.tmp-amll/
+
+# 项目内工具链与移动端构建产物
+/.tooling/
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+
+# Playwright 测试产物
+/e2e/test-results/
+/e2e/report/
+/.dev/e2e-artifacts/
+
+# 移动端构建产物
+/build/mobile/
+
+# 远程编辑工具产生的临时文件
+*.dsh-remote-edit-*.tmp
