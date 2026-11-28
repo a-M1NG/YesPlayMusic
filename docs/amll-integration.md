@@ -1,6 +1,6 @@
 # AMLL 歌词整合
 
-本文记录 YesPlayMusic 这次歌词整合的范围、数据链路、组件接口、翻译合并规则、性能数据、构建方式与已知限制。文中引用的文件以 `master` 的工作树为准。
+本文记录 YesPlayMusic 这次歌词整合的范围、数据链路、组件接口、翻译合并规则、性能数据、构建方式与已知限制。文中引用的文件以仓库当前分支的工作树为准。
 
 ## 目标与范围
 
@@ -9,7 +9,7 @@
 - 播放器：歌词行的渲染、逐字擦除、弹簧动画、间奏圆点、行间过渡、歌词行的点击与右键事件
 - 背景：歌词页的流动渐变背景，由专辑封面生成
 - 歌词数据链路：`/lyric/new` 接口的请求、制作人员富文本行的规范化、逐字歌词与普通歌词的解析、翻译与音译的合并
-- 设置项：歌词字号、歌词行的垂直锚点位置、弹簧动画、非当前行的模糊与缩放、已播放行的隐藏、逐字渐变宽度、歌词背景类型、背景帧率、背景渲染比例
+- 设置项：逐字歌词开关、歌词字号、歌词行的垂直锚点位置、弹簧动画、非当前行的模糊与缩放、已播放行的隐藏、歌词背景类型、背景帧率、背景渲染比例
 
 范围之外的内容：播放内核、音频解码、播放控制、歌单与搜索。AMLL core 的源码放在 `applemusic-like-lyrics` 子模块里，用途是查阅源码与本地构建 core，运行时不引用它；运行时依赖 npm 上的 `@applemusic-like-lyrics/core@0.6.0` 与 `@applemusic-like-lyrics/lyric@1.1.0`，以及七个 `@pixi/*` 包（AMLL core 把它们声明为 peer），`postcss-nesting` 在 devDependencies。
 
@@ -43,7 +43,7 @@ flowchart TD
 - 云盘歌曲的内嵌歌词走 `getCloudLyric`，接口返回的是纯文本，构造为 `{ lrc: { lyric } }` 交给同一套解析函数。
 - `normalizeNeteaseLyricText` 把 `/lyric/new` 里的裸 JSON 富文本行（形如 `{"t":开始毫秒,"c":[{"tx":"文本","li":"链接"},...]}`）还原成与所在文本同格式的普通行。制作人员行集中在歌曲开头与结尾，时长只由紧随其后的下一条富文本行决定，之后没有富文本行时沿用上一条已算出的时长；让时长延伸到下一句歌词的开始会把整段前奏并进这一行，前奏的间奏区间随之消失。
 - `parseLyricText` 按行首格式选择解析器：文本里出现 `[开始时间,时长](开始时间,时长,保留)` 这种词级时间戳时交给 `parseYrc`，其余 LRC 家族的格式交给 `parseLrc`。网易云音乐历史上把毫秒分隔符写成冒号（`[00:20:97]` 表示 20.970 秒），解析前的正则同时接受 `[mm:ss]`、`[mm:ss.xx]`、`[mm:ss.xxx]` 与 `[mm:ss:xx]` 四种写法。
-- `src/views/lyrics.vue` 的 `lyricToShow` 按页面上选择的类型生成新的歌词行对象，只保留翻译或音译其中一种；AMLL 要求歌词行传入后不得再修改。
+- `src/views/lyrics.vue` 的 `lyricToShow` 按页面上选择的类型生成新的歌词行对象，只保留翻译或音译其中一种；关闭逐字歌词时先调用 `collapseWordLevelLines`，把每一行的 `words` 折叠成覆盖整行的单个音节；AMLL 要求歌词行传入后不得再修改。
 
 ## 组件职责
 
@@ -104,8 +104,17 @@ AMLL 动态背景组件，用专辑封面渲染流动渐变。
 | `parseNeteaseLyric(payload)` | `/lyric/new` 的返回值，或 `{ lrc: { lyric } }` | AMLL 歌词行数组 `LyricLine[]` |
 | `getLyricLineContent(line)` | 一条歌词行 | 该行的纯文本内容 |
 | `filterNeteaseLyric(lines, artistName)` | 歌词行与歌手名称 | 过滤后的歌词行 |
+| `collapseWordLevelLines(lines)` | 歌词行数组 | 每行只含覆盖整行的单个音节的歌词行数组 |
 
 `parseNeteaseLyric` 的处理顺序：优先解析 `yrc`，没有可用行时退回 `lrc`；丢弃内容为空与 `endTime <= startTime` 的行，逐字歌词会把开头的制作人员名单压缩成零时长的行，这类行没有可以显示的时间；把翻译与音译合并进主歌词行。`filterNeteaseLyric` 沿用 YesPlayMusic 原有的制作人员名单规则：去掉内容为「无」的作词、作曲行；当歌词很短且带有「纯音乐，请欣赏」提示时，再去掉与歌手同名的作词、作曲行，此时如果只剩下纯音乐提示，则视为没有歌词。
+
+## 逐字歌词开关
+
+设置键 `amllEnableWordLevel`，默认 `true`，设置页文案「逐字歌词」，位置在「显示歌词背景」与「歌词使用弹簧动画」之间。开启时歌词行按 `yrc` 的解析结果逐词渲染，擦除、词级上浮与强调往复都按每个音节的起止时间推进。
+
+关闭时 `src/views/lyrics.vue` 的 `lyricToShow` 用 `src/utils/amllLyrics.js` 的 `collapseWordLevelLines` 把每一行的 `words` 折叠成单个覆盖整行的音节，时间取行时间，其余字段原样保留。折叠后 `AmllLyricPlayer` 的 `hasWordLevelLines` 判定为否：每行只有一个音节，音节的起止时间与整行完全一致。AMLL core 的 `LyricDataManager.processPipeline` 同样把这一批行判定为非动态歌词（`isNonDynamic`），`LyricLineEl.rebuildElement` 之后按非动态歌词渲染：主行元素直接写入整行文本，不创建词元素、遮罩与词级上浮、强调动画；`installPlayerTimeWrite` 也不再写入 `--amll-player-time`。行为与没有逐字歌词字段的曲目一致。
+
+开关只改变歌词行的投影，不重新请求歌词：`lyricToShow` 是依赖 `settings` 的计算属性，开关变化后重新计算，`AmllLyricPlayer` 的 `lines` watcher 随即调用 `setLyricLines`。`this.lyric` 保存的原始歌词行不变：云盘歌曲的歌词载入结果写进它，Touch Bar 上报直接读取它；右键复制取播放器回传的歌词行，用 `getLyricLineContent` 拼接 `words` 得到文本。折叠只改变 `words` 的拆分方式，拼出的文本与时间不变，这些路径都不受影响。
 
 ## 翻译字段与合并规则
 
@@ -144,7 +153,7 @@ AMLL 动态背景组件，用专辑封面渲染流动渐变。
 
 Chromium 91 不支持无前缀 `mask-image`，AMLL 因此退回 `CalcMaskAnimator` 的计算遮罩路径：词元素的 `mask-position` 写成依赖 `--amll-player-time` 的 `calc` 表达式，播放器每帧往根元素上写这个变量。它没有注册为自定义属性，值一变整棵歌词子树都要重新计算样式；普通歌词没有任何元素消费它，这笔开销纯粹是浪费。
 
-`installPlayerTimeWrite` 接管播放器根元素 `style` 上的 `setProperty`，只拦截这一个属性：普通歌词整帧跳过写入，逐字歌词每两帧写一次（`PLAYER_TIME_WRITE_INTERVAL = 2`）。隔一帧写一次同样能看出擦除在推进，开销降回普通歌词的水平。是否属于逐字歌词由 `hasWordLevelLines` 在这批歌词行换入时算一次并缓存：普通歌词每行只解析出一个音节，音节时间与整行时间完全一致；某个音节时间与所在行不一致，或者一行里拆出多个音节，就按逐字歌词处理。
+`installPlayerTimeWrite` 接管播放器根元素 `style` 上的 `setProperty`，只拦截这一个属性：普通歌词整帧跳过写入，逐字歌词每两帧写一次（`PLAYER_TIME_WRITE_INTERVAL = 2`）。隔一帧写一次同样能看出擦除在推进，开销降回普通歌词的水平。是否属于逐字歌词由 `hasWordLevelLines` 在这批歌词行换入时算一次并缓存：普通歌词每行只解析出一个音节，音节时间与整行时间完全一致；某个音节时间与所在行不一致，或者一行里拆出多个音节，就按逐字歌词处理。关闭逐字歌词后每行只剩一个覆盖整行的音节，整批歌词行按非动态歌词处理，播放进度变量同样不再写入。
 
 更彻底的做法是把变量写到实际消费它的词元素上，这样每次写入的失效范围只有那个元素；这属于上游改动，需要在 AMLL core 里调整动画器与样式。
 

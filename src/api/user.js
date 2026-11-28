@@ -68,6 +68,21 @@ export function userPlayHistory(params) {
 }
 
 /**
+ * 获取最近播放的歌单
+ * 说明 : 登录后调用此接口 , 可获得最近播放的歌单 , 按播放时间倒序
+ * - limit : 返回数量 , 默认为 100
+ * @param {Object} params
+ * @param {number} params.limit
+ */
+export function userRecentPlaylists(params) {
+  return request({
+    url: '/record/recent/playlist',
+    method: 'get',
+    params: { ...params, timestamp: new Date().getTime() },
+  });
+}
+
+/**
  * 喜欢音乐列表（需要登录）
  * 说明 : 调用此接口 , 传入用户 id, 可获取已喜欢音乐id列表(id数组)
  * - uid: 用户 id

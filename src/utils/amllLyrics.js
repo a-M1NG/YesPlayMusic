@@ -130,6 +130,29 @@ export function getLyricLineContent(line) {
 }
 
 /**
+ * 把逐字歌词行折叠成整句歌词行。
+ *
+ * 每行只保留一个覆盖整行的音节，与没有逐字歌词的曲目解析出来的结构一致。
+ * AMLL 的歌词数据管理器据此把整批歌词行判定为非动态歌词，按整行渲染，
+ * 不创建词元素与逐词动画。
+ *
+ * @param {import('@applemusic-like-lyrics/core').LyricLine[]} lines 歌词行
+ * @returns {import('@applemusic-like-lyrics/core').LyricLine[]} 折叠后的歌词行
+ */
+export function collapseWordLevelLines(lines) {
+  return lines.map(line => ({
+    ...line,
+    words: [
+      {
+        word: getLyricLineContent(line),
+        startTime: line.startTime,
+        endTime: line.endTime,
+      },
+    ],
+  }));
+}
+
+/**
  * 翻译、音译歌词与主歌词来自接口的不同字段，两者的时间轴只在部分行上完全相等：
  * 语料里开始时间与主歌词行不等的辅助行时间差中位数 244ms、p75 470ms、p90 810ms，
  * 取 500ms 作为上限既能配上绝大多数同一句歌词，又不会够到相邻的一句。

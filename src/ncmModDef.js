@@ -190,6 +190,11 @@ module.exports = [
     module: require('./electron/scrobble'),
   },
   {
+    identifier: 'record_recent_playlist',
+    route: '/record/recent/playlist',
+    module: require('@neteaseapireborn/api/module/record_recent_playlist'),
+  },
+  {
     identifier: 'recommend_songs',
     route: '/recommend/songs',
     module: require('@neteaseapireborn/api/module/recommend_songs'),
