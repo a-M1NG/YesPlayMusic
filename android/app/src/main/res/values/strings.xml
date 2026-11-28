@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">YesPlayMusic</string>
+    <string name="title_activity_main">YesPlayMusic</string>
+    <string name="package_name">com.yesplaymusic.mobile</string>
+    <string name="custom_url_scheme">com.yesplaymusic.mobile</string>
+    <string name="media_notification_channel">正在播放</string>
+    <string name="media_notification_channel_description">显示当前歌曲并控制播放</string>
+</resources>
