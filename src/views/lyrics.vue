@@ -2,7 +2,14 @@
   <transition name="slide-up">
     <div
       class="lyrics-page"
-      :class="{ 'no-lyric': noLyric }"
+      :class="{
+        'no-lyric': noLyric,
+        'is-stacked': !lyricsSplit,
+        'pane-cover': mobilePane === 'cover',
+        'pane-lyric': mobilePane === 'lyric',
+        'hero-running': heroRunning,
+      }"
+      :data-pane="mobilePane"
       :data-theme="theme"
     >
       <div
@@ -20,10 +27,7 @@
         <FadeImage class="top-right" :src="bgImageUrl" />
         <FadeImage class="bottom-left" :src="bgImageUrl" />
       </div>
-      <div
-        v-if="settings.lyricsBackground === true"
-        class="gradient-background"
-      >
+      <div v-if="showGradientBackground" class="gradient-background">
         <div
           class="gradient-layer"
           :class="{ 'is-visible': gradientLayer === 0 }"
@@ -38,7 +42,7 @@
       <!-- 隐藏或最小化时不销毁渲染器，只靠 playing 停掉渲染循环，
            否则恢复窗口时画布要重新初始化，会黑一下 -->
       <AmllBackgroundRender
-        v-if="settings.lyricsBackground === 'amll' && !settings.lowResourceMode"
+        v-if="showAmllBackground"
         :album="bgImageUrl"
         :playing="player.playing && active"
         :has-lyric="!noLyric"
@@ -46,13 +50,22 @@
         :render-scale="Number(settings.amllBackgroundRenderScale) || 0.5"
       />
 
-      <div class="left-side">
+      <!-- 两段式布局的封面面板，split 布局下与歌词面板并排常显 -->
+      <div
+        v-show="lyricsSplit || mobilePane === 'cover'"
+        class="left-side"
+        @mousedown="recordPress"
+        @click="onCoverClick"
+        @touchstart.passive="onCoverTouchStart"
+        @touchmove.passive="onCoverTouchMove"
+        @touchend.passive="onCoverTouchEnd"
+      >
         <div>
           <div v-if="settings.showLyricsTime" class="date">
             {{ date }}
           </div>
           <div class="cover">
-            <div class="cover-container">
+            <div ref="coverArt" class="cover-container">
               <div class="cover-image">
                 <FadeImage :src="imageUrl" @load="onCoverLoad" />
               </div>
@@ -245,61 +258,215 @@
           </div>
         </div>
       </div>
-      <div class="right-side">
-        <transition name="slide-fade">
-          <div v-show="!noLyric" class="lyrics-container">
-            <!-- 隐藏期间保留实例，靠 disabled 停掉帧循环，恢复时由组件做轻量重同步 -->
-            <!-- 关闭歌词页会把容器设成 display:none，AMLL 因此把歌词行高度写成 0 并取消观察，
-                 重开时这些行再也回不到 DOM，所以要让组件知道这次停用来自整页关闭 -->
-            <AmllLyricPlayer
-              v-if="!noLyric"
-              ref="amllLyricPlayer"
-              :lines="lyricToShow"
-              :time-source="getPlaybackTime"
-              :playing="player.playing"
-              :disabled="!active || noLyric"
-              :page-closed="!showLyrics"
-              :fps="settings.lowResourceMode ? 30 : 60"
-              :font-size="Number(settings.lyricFontSize) || 28"
-              :align-position="Number(settings.amllAlignPosition) || 0.5"
-              :enable-spring="settings.amllEnableSpring"
-              :enable-blur="
-                settings.amllEnableBlur && !settings.lowResourceMode
-              "
-              :enable-scale="settings.amllEnableScale"
-              :hide-passed-lines="settings.amllHidePassedLines"
-              @line-click="onLyricLineClick"
-              @line-dblclick="onLyricLineDblClick"
-              @line-contextmenu="onLyricLineContextMenu"
-            />
-            <ContextMenu v-if="!noLyric" ref="lyricMenu">
-              <div class="item" @click="copyLyric(false)">{{
-                $t('contextMenu.copyLyric')
-              }}</div>
-              <div
-                v-if="
-                  rightClickLyric &&
-                  rightClickLyric.hasTranslation &&
-                  $store.state.settings.showLyricsTranslation
-                "
-                class="item"
-                @click="copyLyric(true)"
-                >{{ $t('contextMenu.copyLyricWithTranslation') }}</div
-              >
-            </ContextMenu>
+      <!-- 两段式布局的歌词面板，只显示当前面板但保留 AMLL 实例（v-show） -->
+      <div
+        v-show="lyricsSplit || mobilePane === 'lyric'"
+        class="right-side"
+        :class="{ 'has-controls': controlsVisible }"
+      >
+        <div
+          class="lyric-topbar"
+          @click="resetControlsAutoHide"
+          @touchstart.passive="resetControlsAutoHide"
+        >
+          <button
+            class="lyric-topbar-back"
+            title="返回"
+            @click.stop="returnToCover"
+          >
+            <svg-icon icon-class="arrow-left" />
+          </button>
+          <div
+            ref="topbarCover"
+            v-if="hasCoverImage"
+            class="lyric-topbar-cover"
+            @click.stop="returnToCover"
+          >
+            <img :src="imageUrl" alt="" />
           </div>
-        </transition>
+          <div class="lyric-topbar-info" @click.stop="returnToCover">
+            <div class="lyric-topbar-title">{{ currentTrack.name }}</div>
+            <div class="lyric-topbar-artist">{{ artist.name }}</div>
+          </div>
+          <button
+            class="lyric-topbar-action"
+            :title="
+              player.isCurrentTrackLiked
+                ? $t('player.unlike')
+                : $t('player.like')
+            "
+            @click.stop="likeATrack(player.currentTrack.id)"
+          >
+            <svg-icon
+              :icon-class="player.isCurrentTrackLiked ? 'heart-solid' : 'heart'"
+            />
+          </button>
+          <button
+            class="lyric-topbar-action"
+            title="更多"
+            @click.stop="openMoreMenu"
+          >
+            <svg-icon icon-class="more" />
+          </button>
+        </div>
+        <!-- 触摸拖动交给 AMLL 滚动，这里只用 passive 监听判断点击与拖动 -->
+        <div
+          class="lyrics-body"
+          @mousedown="recordPress"
+          @touchstart.passive="onLyricTouchStart"
+          @touchmove.capture.passive="onLyricTouchMove"
+          @touchend.passive="onLyricTouchEnd"
+          @click.capture="onLyricClickCapture"
+        >
+          <transition name="slide-fade">
+            <div v-show="!noLyric" class="lyrics-container">
+              <!-- 隐藏期间保留实例，靠 disabled 停掉帧循环，恢复时由组件做轻量重同步 -->
+              <!-- 关闭歌词页或切到封面面板都会把容器设成 display:none，AMLL 因此把歌词行
+                   高度写成 0 并取消观察，所以要让它知道这次停用来自面板隐藏，恢复时重建 -->
+              <AmllLyricPlayer
+                v-if="!noLyric"
+                ref="amllLyricPlayer"
+                :lines="lyricToShow"
+                :time-source="getPlaybackTime"
+                :playing="player.playing"
+                :disabled="!active || noLyric || !lyricPanelVisible"
+                :page-closed="pageClosed"
+                :fps="amllFps"
+                :font-size="lyricFontSizePx"
+                :align-position="amllAlignPosition"
+                :enable-spring="amllEnableSpring"
+                :enable-blur="amllEnableBlur"
+                :enable-scale="amllEnableScale"
+                :hide-passed-lines="settings.amllHidePassedLines"
+                @line-click="onLyricLineClick"
+                @line-dblclick="onLyricLineDblClick"
+                @line-contextmenu="onLyricLineContextMenu"
+              />
+              <ContextMenu v-if="!noLyric" ref="lyricMenu">
+                <div class="item" @click="copyLyric(false)">{{
+                  $t('contextMenu.copyLyric')
+                }}</div>
+                <div
+                  v-if="
+                    rightClickLyric &&
+                    rightClickLyric.hasTranslation &&
+                    $store.state.settings.showLyricsTranslation
+                  "
+                  class="item"
+                  @click="copyLyric(true)"
+                  >{{ $t('contextMenu.copyLyricWithTranslation') }}</div
+                >
+              </ContextMenu>
+            </div>
+          </transition>
+        </div>
+        <!-- 歌词态底部控制栏：与封面面板共用播放器状态和同一套播放方法 -->
+        <div
+          class="lyric-controls"
+          :class="{ 'is-visible': controlsVisible }"
+          @click="resetControlsAutoHide"
+          @touchstart.passive="resetControlsAutoHide"
+        >
+          <div class="lyric-progress">
+            <span>{{ formatTrackTime(player.progress) || '0:00' }}</span>
+            <div class="slider">
+              <vue-slider
+                v-model="player.progress"
+                :min="0"
+                :max="player.currentTrackDuration"
+                :interval="1"
+                :drag-on-click="true"
+                :duration="0"
+                :dot-size="12"
+                :height="2"
+                :tooltip-formatter="formatTrackTime"
+                :lazy="true"
+                :silent="true"
+              ></vue-slider>
+            </div>
+            <span>{{ formatTrackTime(player.currentTrackDuration) }}</span>
+          </div>
+          <div class="lyric-controls-buttons">
+            <button-icon
+              v-show="!player.isPersonalFM"
+              :title="$t('player.previous')"
+              @click.native="playPrevTrack"
+            >
+              <svg-icon icon-class="previous" />
+            </button-icon>
+            <button-icon
+              v-show="player.isPersonalFM"
+              title="不喜欢"
+              @click.native="moveToFMTrash"
+            >
+              <svg-icon icon-class="thumbs-down" />
+            </button-icon>
+            <button-icon
+              id="lyric-play"
+              :title="$t(player.playing ? 'player.pause' : 'player.play')"
+              @click.native="onLyricPlayButton"
+            >
+              <svg-icon :icon-class="player.playing ? 'pause' : 'play'" />
+            </button-icon>
+            <button-icon
+              :title="$t('player.next')"
+              @click.native="playNextTrack"
+            >
+              <svg-icon icon-class="next" />
+            </button-icon>
+          </div>
+        </div>
       </div>
-      <div class="close-button" @click="toggleLyrics">
+      <!-- 封面在缩略图与大封面之间移动的 Hero 动画层 -->
+      <div v-if="hero" class="lyrics-hero" :style="hero.style">
+        <img :src="hero.src" alt="" />
+      </div>
+      <!-- 关闭歌词页的返回按钮：封面态与分栏布局下显示，歌词态由顶部信息条返回封面 -->
+      <div
+        v-show="lyricsSplit || mobilePane === 'cover'"
+        class="close-button back-button"
+        @click="toggleLyrics"
+      >
         <button>
           <svg-icon icon-class="arrow-down" />
         </button>
       </div>
-      <div class="close-button" style="left: 24px" @click="fullscreen">
+      <!-- 全屏切换只对桌面（split 布局）有意义 -->
+      <div
+        v-show="lyricsSplit"
+        class="close-button fullscreen-button"
+        style="left: 24px"
+        @click="fullscreen"
+      >
         <button>
           <svg-icon v-if="isFullscreen" icon-class="fullscreen-exit" />
           <svg-icon v-else icon-class="fullscreen" />
         </button>
+      </div>
+      <!-- 封面面板右上角的更多入口，触摸设备上承担喜欢与收藏操作 -->
+      <div
+        v-show="!lyricsSplit && mobilePane === 'cover'"
+        class="more-button"
+        @click.stop="openMoreMenu"
+      >
+        <button>
+          <svg-icon icon-class="more" />
+        </button>
+      </div>
+      <!-- 零尺寸锚点：ContextMenu 的根节点铺满父级，不能让它参与歌词页的布局 -->
+      <div class="more-menu-anchor">
+        <ContextMenu ref="moreMenu">
+          <div class="item" @click="likeATrack(player.currentTrack.id)">
+            {{
+              player.isCurrentTrackLiked
+                ? $t('player.unlike')
+                : $t('player.like')
+            }}
+          </div>
+          <div class="item" @click="addToPlaylist">
+            {{ $t('contextMenu.addToPlaylist') }}
+          </div>
+        </ContextMenu>
       </div>
     </div>
   </transition>
@@ -322,6 +489,7 @@ import { copyLyric } from '@/utils/lyrics';
 import {
   parseNeteaseLyric,
   filterNeteaseLyric,
+  collapseWordLevelLines,
   getLyricLineContent,
 } from '@/utils/amllLyrics';
 import ButtonIcon from '@/components/ButtonIcon.vue';
@@ -330,9 +498,22 @@ import Color from 'color';
 import { isAccountLoggedIn } from '@/utils/auth';
 import { hasListSource, getListSourcePath } from '@/utils/playList';
 import locale from '@/locale';
+import viewport from '@/mixins/viewport';
 
 // 渐变背景两层之间的过渡时长，与 .gradient-layer 的 opacity transition 保持一致
 const GRADIENT_FADE_DURATION = 500;
+// 判定点击允许的最大位移，单位像素；超过就按拖动处理
+const TAP_MAX_DISTANCE = 10;
+// 触摸点击允许的最长持续时间，单位毫秒
+const TAP_MAX_DURATION = 300;
+// 封面下滑关闭的位移阈值，单位像素
+const COVER_SWIPE_CLOSE_DISTANCE = 80;
+// 两段式布局里歌词字号相对用户设置的放大系数
+const PORTRAIT_FONT_SCALE = 1.25;
+// 歌词态控制栏无触摸/点击时自动隐藏的时长，单位毫秒
+const CONTROLS_AUTO_HIDE_DELAY = 5000;
+// 歌词区域纵向拖动触发控制栏显隐的阈值，单位像素
+const LYRIC_GESTURE_THRESHOLD = 24;
 
 const electron =
   process.env.IS_ELECTRON === true ? window.require('electron') : null;
@@ -349,6 +530,7 @@ export default {
     AmllLyricPlayer,
     AmllBackgroundRender,
   },
+  mixins: [viewport],
   props: {
     // 隐藏时释放渲染器，组件保留当前曲目的解析结果与配色。
     active: {
@@ -379,6 +561,13 @@ export default {
       rightClickLyric: null,
       // 单调递增的请求序号，用于丢弃过期响应。
       lyricRequestToken: 0,
+      // 两段式布局下当前显示的面板，split 布局忽略该状态
+      mobilePane: 'cover',
+      // 歌词态控制栏是否可见，进入歌词态时重置为 false
+      controlsVisible: false,
+      // 封面/歌词切换时的 Hero 动画状态
+      hero: null,
+      heroRunning: false,
     };
   },
   computed: {
@@ -420,12 +609,16 @@ export default {
      *
      * AMLL 的歌词行同时带有翻译与音译字段，这里按页面上选择的类型只保留其中一种。
      * AMLL 要求歌词行传入后不得再修改，因此每次都生成新的对象。
+     * 关闭逐字歌词时先把每一行折叠成整句，播放器按非动态歌词整行渲染。
      */
     lyricToShow() {
       const showTranslation =
         this.lyricType === 'translation' && this.settings.showLyricsTranslation;
       const showRomanization = this.lyricType === 'romaPronunciation';
-      return this.lyric.map(line => ({
+      const lines = this.settings.amllEnableWordLevel
+        ? this.lyric
+        : collapseWordLevelLines(this.lyric);
+      return lines.map(line => ({
         ...line,
         translatedLyric: showTranslation ? line.translatedLyric : '',
         romanLyric: showRomanization ? line.romanLyric : '',
@@ -448,6 +641,71 @@ export default {
         this.settings.lyricsBackground === 'amll'
         ? 'dark'
         : 'auto';
+    },
+    /** 歌词面板是否处于显示状态，split 布局下两侧始终同时显示 */
+    lyricPanelVisible() {
+      return this.lyricsSplit || this.mobilePane === 'lyric';
+    },
+    /** 歌词页或歌词面板被隐藏时，AMLL 需要暂停，恢复时据此整体重建行高 */
+    pageClosed() {
+      return !this.showLyrics || !this.lyricPanelVisible;
+    },
+    /** 高画质高帧率开关，开启时覆盖节能设置强制最高画质 */
+    highQualityMode() {
+      return Boolean(this.settings.highQualityMode);
+    },
+    /**
+     * 交给 AMLL 的歌词字号。
+     *
+     * split 布局沿用用户设置；两段式布局把用户设置乘以竖屏系数，
+     * 再用 1.75rem 与 4.5rem 收住范围，避免小字号看不清、大字号溢出屏幕。
+     */
+    lyricFontSizePx() {
+      const base = Number(this.settings.lyricFontSize) || 28;
+      if (this.lyricsSplit) return base;
+      const rem = this.rootFontSize || 16;
+      return Math.round(
+        Math.min(Math.max(base * PORTRAIT_FONT_SCALE, 1.75 * rem), 4.5 * rem)
+      );
+    },
+    amllFps() {
+      // 高画质开关强制 60 帧；其余情况只有节能模式降到 30 帧
+      if (this.highQualityMode) return 60;
+      return this.settings.lowResourceMode ? 30 : 60;
+    },
+    amllAlignPosition() {
+      // 触摸设备的视线重心更低，目标行放在屏幕中部偏上
+      if (this.coarsePointer) return 0.42;
+      return Number(this.settings.amllAlignPosition) || 0.5;
+    },
+    amllEnableBlur() {
+      // 高画质开关强制开启；否则跟随用户设置，节能模式下关闭
+      if (this.highQualityMode) return true;
+      return (
+        Boolean(this.settings.amllEnableBlur) && !this.settings.lowResourceMode
+      );
+    },
+    amllEnableScale() {
+      if (this.highQualityMode) return true;
+      return Boolean(this.settings.amllEnableScale);
+    },
+    amllEnableSpring() {
+      if (this.highQualityMode) return true;
+      return Boolean(this.settings.amllEnableSpring);
+    },
+    /** 触摸设备用取色渐变顶替持续占用 GPU 的 AMLL 动态背景 */
+    showAmllBackground() {
+      return (
+        this.settings.lyricsBackground === 'amll' &&
+        !this.settings.lowResourceMode &&
+        !this.coarsePointer
+      );
+    },
+    showGradientBackground() {
+      return (
+        this.settings.lyricsBackground === true ||
+        (this.coarsePointer && this.settings.lyricsBackground === 'amll')
+      );
     },
   },
   watch: {
@@ -481,12 +739,32 @@ export default {
       this.initDate();
     },
     'settings.lyricsBackground'() {
+      // 背景方案变化后需要重新判断是否生成渐变，不能复用上一轮的缓存
+      this.coverImage = null;
       this.getCoverColor();
+    },
+    coarsePointer() {
+      // 指针类型变化会改变背景方案，触摸设备需要重新计算渐变色
+      this.coverImage = null;
+      this.getCoverColor();
+    },
+    mobilePane(pane) {
+      // 进入歌词态从隐藏控制栏开始；回到封面也要收起，避免下次进入残留
+      this.hideLyricControls();
+      if (pane === 'lyric') {
+        // 面板显示后直接把 AMLL 定位到当前播放行，避免从顶部滚动到当前行
+        this.alignLyricPlayerToCurrentLine();
+      }
     },
     showLyrics(show) {
       if (show) {
+        this.cancelHero();
+        // 每次打开歌词页都从封面面板开始
+        this.mobilePane = 'cover';
         this.$store.commit('enableScrolling', false);
       } else {
+        this.cancelHero();
+        this.hideLyricControls();
         this.$store.commit('enableScrolling', true);
         // Fullscreen is requested on documentElement, so it makes the whole
         // window fullscreen. Since the only way to leave fullscreen from the
@@ -508,6 +786,20 @@ export default {
     // 首次进入页面时封面同样要等加载完成，加载动画等待的就是当前这首曲目的封面
     this.pendingCoverUrl = this.imageUrl;
     this.coverLoading = this.hasCoverImage;
+    // 点击与拖动的判定状态，逐次覆盖，不需要响应式
+    this.pressPoint = null;
+    // 封面下滑关闭手势的起点与当前点
+    this.coverTouchStart = null;
+    this.coverTouchCurrent = null;
+    // 本次触摸是否从进度条、按钮等控件上开始
+    this.coverTouchOnControl = false;
+    // 上一次触摸点击结束的时刻，用来忽略浏览器随后合成的 click
+    this.lastLyricTouchEnd = 0;
+    // 控制栏自动隐藏定时器与纵向拖动手势状态，逐次读写不放进 data
+    this.controlsHideTimer = 0;
+    this.heroTimer = 0;
+    this.lyricGestureStartY = null;
+    this.lyricGestureDirection = 0;
     this.getLyric();
     this.getCoverColor();
     this.initDate();
@@ -526,6 +818,8 @@ export default {
       clearInterval(this.timer);
     }
     this.stopTouchBarLyrics();
+    this.clearControlsHideTimer();
+    this.cancelHero();
     if (this.gradientSwapTimer) {
       clearTimeout(this.gradientSwapTimer);
       this.gradientSwapTimer = null;
@@ -557,6 +851,194 @@ export default {
       e.preventDefault();
       this.fullscreen();
     },
+    /** 显示歌词态控制栏，并开始 5 秒无操作自动隐藏计时 */
+    showLyricControls() {
+      this.controlsVisible = true;
+      this.scheduleControlsHide();
+    },
+    /** 收起歌词态控制栏并清掉自动隐藏计时 */
+    hideLyricControls() {
+      this.controlsVisible = false;
+      this.clearControlsHideTimer();
+    },
+    /** 有触摸或点击时重新开始自动隐藏计时 */
+    resetControlsAutoHide() {
+      if (!this.controlsVisible) return;
+      this.scheduleControlsHide();
+    },
+    scheduleControlsHide() {
+      this.clearControlsHideTimer();
+      if (!this.controlsVisible) return;
+      this.controlsHideTimer = window.setTimeout(() => {
+        this.controlsHideTimer = 0;
+        this.controlsVisible = false;
+      }, CONTROLS_AUTO_HIDE_DELAY);
+    },
+    clearControlsHideTimer() {
+      if (!this.controlsHideTimer) return;
+      clearTimeout(this.controlsHideTimer);
+      this.controlsHideTimer = 0;
+    },
+    /** 顶部信息条的返回按钮：直接回到封面面板 */
+    returnToCover() {
+      this.hideLyricControls();
+      this.switchPane('cover');
+    },
+    /** 底部播放按钮点击后重置自动隐藏计时 */
+    onLyricPlayButton() {
+      this.playOrPause();
+      this.resetControlsAutoHide();
+    },
+    /** 进入歌词态时把 AMLL 直接定位到当前播放行，避免入场滚动动画 */
+    alignLyricPlayerToCurrentLine() {
+      this.$nextTick(() => {
+        // 等面板完成一帧布局，宿主拿到真实高度后再定位
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            const amll = this.$refs.amllLyricPlayer;
+            if (!amll || !amll.player) return;
+            const core = amll.player;
+            const time = amll.getCurrentTime();
+            const spring = this.amllEnableSpring;
+            // 暂时关闭弹簧，直接落到当前行；定位完成后再恢复用户设置
+            core.setEnableSpring(false);
+            core.setCurrentTime(time);
+            amll.rebuildLayout();
+            core.update(0);
+            core.setEnableSpring(spring);
+          });
+        });
+      });
+    },
+    /** 切换歌词/封面面板；两段式布局下播放封面 Hero 动画 */
+    async switchPane(pane) {
+      if (pane === this.mobilePane) return;
+      if (this.lyricsSplit) {
+        this.mobilePane = pane;
+        return;
+      }
+      if (this.heroRunning) return;
+      const fromPane = this.mobilePane;
+      const fromElement =
+        fromPane === 'lyric' ? this.$refs.topbarCover : this.$refs.coverArt;
+      if (!fromElement || !this.hasCoverImage) {
+        this.mobilePane = pane;
+        return;
+      }
+      const fromRect = fromElement.getBoundingClientRect();
+      if (!fromRect.width || !fromRect.height) {
+        this.mobilePane = pane;
+        return;
+      }
+      this.cancelHero();
+      this.heroRunning = true;
+      this.mobilePane = pane;
+      await this.$nextTick();
+      // v-show 切换后等两帧，确保目标面板已经参与布局再取 rect
+      await this.waitForPaint();
+      const toElement =
+        pane === 'lyric' ? this.$refs.topbarCover : this.$refs.coverArt;
+      let toRect = toElement ? toElement.getBoundingClientRect() : null;
+      if (!toRect || !toRect.width || !toRect.height) {
+        toRect = this.getHeroFallbackRect(pane);
+      }
+      if (!toRect || !toRect.width || !toRect.height) {
+        this.finishHero();
+        return;
+      }
+      this.startHero(fromRect, toRect);
+    },
+    /** 等两帧绘制，确保 v-show 切换后的元素已经参与布局 */
+    waitForPaint() {
+      return new Promise(resolve => {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(resolve);
+        });
+      });
+    },
+    /**
+     * 目标元素尚未完成布局时的兜底矩形。
+     * 封面用 min(92vw, 58vmin) 与封面面板内容位置计算，缩略图按顶部信息条位置推算。
+     */
+    getHeroFallbackRect(pane) {
+      const viewport = window.visualViewport || window;
+      const width = viewport.width || window.innerWidth;
+      const height = viewport.height || window.innerHeight;
+      if (pane === 'cover') {
+        const size = Math.min(width * 0.92, Math.min(width, height) * 0.58);
+        const inner = document.querySelector('.left-side > div');
+        if (inner) {
+          const rect = inner.getBoundingClientRect();
+          if (rect.width) {
+            return {
+              left: rect.left + (rect.width - size) / 2,
+              top: rect.top,
+              width: size,
+              height: size,
+            };
+          }
+        }
+        return {
+          left: (width - size) / 2,
+          top: (height - size) / 2,
+          width: size,
+          height: size,
+        };
+      }
+      const thumbnail = this.$refs.topbarCover;
+      if (thumbnail) {
+        const rect = thumbnail.getBoundingClientRect();
+        if (rect.width) return rect;
+      }
+      return {
+        left: 16,
+        top: 16,
+        width: 40,
+        height: 40,
+      };
+    },
+    /**
+     * 用固定定位的封面层从起点矩形移动到终点矩形，
+     * transform 上带轻微过冲，落位后回弹到 1.0。
+     */
+    startHero(fromRect, toRect) {
+      const scale = toRect.width / fromRect.width;
+      this.hero = {
+        src: this.imageUrl,
+        style: {
+          left: `${fromRect.left}px`,
+          top: `${fromRect.top}px`,
+          width: `${fromRect.width}px`,
+          height: `${fromRect.height}px`,
+          transform: 'translate3d(0, 0, 0) scale(1)',
+          transition:
+            'transform 0.45s cubic-bezier(0.34, 1.45, 0.64, 1), opacity 0.2s ease',
+        },
+      };
+      const targetTransform = `translate3d(${toRect.left - fromRect.left}px, ${
+        toRect.top - fromRect.top
+      }px, 0) scale(${scale})`;
+      window.requestAnimationFrame(() => {
+        if (!this.hero) return;
+        this.hero.style.transform = targetTransform;
+      });
+      if (this.heroTimer) clearTimeout(this.heroTimer);
+      this.heroTimer = window.setTimeout(() => {
+        this.heroTimer = 0;
+        this.finishHero();
+      }, 480);
+    },
+    finishHero() {
+      this.hero = null;
+      this.heroRunning = false;
+    },
+    cancelHero() {
+      if (this.heroTimer) {
+        clearTimeout(this.heroTimer);
+        this.heroTimer = 0;
+      }
+      this.finishHero();
+    },
     handleFullscreenChange() {
       this.isFullscreen = !!document.fullscreenElement;
     },
@@ -583,6 +1065,178 @@ export default {
       if (document.fullscreenElement) {
         document.exitFullscreen();
       }
+    },
+    /** 记录一次按压的起点，用来区分点击与拖动 */
+    recordPress(e) {
+      const point = this.readEventPoint(e);
+      if (!point) return;
+      this.pressPoint = { x: point.x, y: point.y, time: Date.now() };
+    },
+    /** 从鼠标或触摸事件里取坐标 */
+    readEventPoint(e) {
+      const touch = e.changedTouches?.[0] || e.touches?.[0];
+      if (touch) return { x: touch.clientX, y: touch.clientY };
+      if (typeof e.clientX === 'number') return { x: e.clientX, y: e.clientY };
+      return null;
+    },
+    /**
+     * 判断本次事件是否算一次点击。
+     * 位移超过 TAP_MAX_DISTANCE 视为拖动；传入时长上限时超时也不计为点击。
+     */
+    isTapGesture(e, maxDuration = 0) {
+      const start = this.pressPoint;
+      this.pressPoint = null;
+      if (!start) return true;
+      const point = this.readEventPoint(e);
+      if (!point) return true;
+      const offset = Math.max(
+        Math.abs(point.x - start.x),
+        Math.abs(point.y - start.y)
+      );
+      if (offset >= TAP_MAX_DISTANCE) return false;
+      return !maxDuration || Date.now() - start.time < maxDuration;
+    },
+    onLyricTouchStart(e) {
+      this.recordPress(e);
+      const point = this.readEventPoint(e);
+      this.lyricGestureStartY = point ? point.y : null;
+      this.lyricGestureDirection = 0;
+      this.resetControlsAutoHide();
+    },
+    onLyricTouchMove(e) {
+      // capture + passive：比较起点到当前点的总位移，不阻止 AMLL 的歌词滚动
+      if (this.lyricsSplit) return;
+      const point = this.readEventPoint(e);
+      if (!point || this.lyricGestureStartY === null) return;
+      // 手指向上移动时 startY - currentY 为正
+      const delta = this.lyricGestureStartY - point.y;
+      if (delta > LYRIC_GESTURE_THRESHOLD && this.lyricGestureDirection !== 1) {
+        this.lyricGestureDirection = 1;
+        this.hideLyricControls();
+      } else if (
+        -delta > LYRIC_GESTURE_THRESHOLD &&
+        this.lyricGestureDirection !== -1
+      ) {
+        this.lyricGestureDirection = -1;
+        this.showLyricControls();
+      }
+    },
+    onLyricTouchEnd(e) {
+      const point = this.readEventPoint(e);
+      // 位移不足一次 touchmove 就抬手时，仍按起止点总位移判断一次
+      if (
+        !this.lyricsSplit &&
+        this.lyricGestureDirection === 0 &&
+        point &&
+        this.lyricGestureStartY !== null
+      ) {
+        const delta = this.lyricGestureStartY - point.y;
+        if (delta > LYRIC_GESTURE_THRESHOLD) this.hideLyricControls();
+        else if (-delta > LYRIC_GESTURE_THRESHOLD) this.showLyricControls();
+      }
+      this.lyricGestureStartY = null;
+      this.lyricGestureDirection = 0;
+      // 记录触摸结束时刻，合成 click 到来时据此使用触摸的点击时长阈值
+      this.lastLyricTouchEnd = Date.now();
+    },
+    /**
+     * capture 阶段处理点击，用坐标判断是否落在真实文字上：
+     * 有字交给 AMLL 的 line-click（当前行回封面，其他行 seek）；
+     * 无字（wrapper padding、行距、间奏圆点、无歌词区域）一律按空白处理，
+     * 并阻止事件继续传播，避免 AMLL 在线尾空白处也触发 seek。
+     */
+    onLyricClickCapture(e) {
+      if (this.lyricsSplit) return;
+      if (e.target?.closest?.('.context-menu')) return;
+      const point = this.readEventPoint(e);
+      if (!point) return;
+      const fromTouch = Date.now() - this.lastLyricTouchEnd < 800;
+      if (!this.isTapGesture(e, fromTouch ? TAP_MAX_DURATION : 0)) return;
+      this.resetControlsAutoHide();
+      if (this.isPointOnLyricText(point.x, point.y)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.handleLyricBlankGesture();
+    },
+    /** 点击空白处的状态机：隐藏时先显示控制栏，已显示时回到封面 */
+    handleLyricBlankGesture() {
+      if (this.controlsVisible) {
+        this.hideLyricControls();
+        this.switchPane('cover');
+        return;
+      }
+      this.showLyricControls();
+    },
+    /**
+     * 判断点击坐标是否落在有内容的歌词文字上。
+     * caretRangeFromPoint 的起点必须是文本节点，且点击目标就是文字所在元素，
+     * 这样行容器 padding、行尾空白、行间距都不会被误判成文字。
+     */
+    isPointOnLyricText(x, y) {
+      if (typeof x !== 'number' || typeof y !== 'number') return false;
+      if (typeof document.caretRangeFromPoint !== 'function') return false;
+      const range = document.caretRangeFromPoint(x, y);
+      if (!range) return false;
+      const container = range.startContainer;
+      if (!container || container.nodeType !== Node.TEXT_NODE) return false;
+      if (!(container.textContent || '').trim()) return false;
+      const player = document.querySelector('.amll-lyric-player');
+      if (!player || !player.contains(container)) return false;
+      const target = document.elementFromPoint(x, y);
+      const textParent = container.parentElement;
+      if (!target || !textParent) return false;
+      return target === textParent || textParent.contains(target);
+    },
+    onCoverTouchStart(e) {
+      this.recordPress(e);
+      const point = this.readEventPoint(e);
+      this.coverTouchStart = point ? { x: point.x, y: point.y } : null;
+      this.coverTouchCurrent = this.coverTouchStart;
+      // 从进度条、按钮上开始的滑动不触发下滑关闭
+      this.coverTouchOnControl = this.isCoverInteractiveTarget(e.target);
+    },
+    onCoverTouchMove(e) {
+      const point = this.readEventPoint(e);
+      if (point) this.coverTouchCurrent = point;
+    },
+    onCoverTouchEnd(e) {
+      const start = this.coverTouchStart;
+      const point = this.readEventPoint(e) || this.coverTouchCurrent;
+      this.coverTouchStart = null;
+      this.coverTouchCurrent = null;
+      if (this.lyricsSplit || !start || !point) return;
+      if (this.coverTouchOnControl) {
+        this.coverTouchOnControl = false;
+        return;
+      }
+      const offsetX = point.x - start.x;
+      const offsetY = point.y - start.y;
+      // 下滑超过阈值且纵向占优时关闭歌词页
+      if (
+        offsetY > COVER_SWIPE_CLOSE_DISTANCE &&
+        Math.abs(offsetY) > Math.abs(offsetX)
+      ) {
+        this.toggleLyrics();
+      }
+    },
+    /** 点击是否落在进度条、按钮、链接这类控件上 */
+    isCoverInteractiveTarget(target) {
+      if (!target || typeof target.closest !== 'function') return false;
+      return Boolean(
+        target.closest(
+          'button, a, input, textarea, select, .vue-slider, .slider, .progress-bar, .context-menu'
+        )
+      );
+    },
+    onCoverClick(e) {
+      if (this.lyricsSplit) return;
+      if (!this.isTapGesture(e)) return;
+      // 控件自己处理点击，封面面板的其余空白处都切到歌词页
+      if (this.isCoverInteractiveTarget(e.target)) return;
+      this.switchPane('lyric');
+    },
+    openMoreMenu(e) {
+      this.$refs.moreMenu.openMenu(e);
     },
     addToPlaylist() {
       if (!isAccountLoggedIn()) {
@@ -699,7 +1353,31 @@ export default {
       return this.playbackTimeMs;
     },
     onLyricLineClick({ line }) {
+      // 点当前播放行回封面；其他行只 seek，控制栏显隐状态保持不变
+      if (!this.lyricsSplit && this.isCurrentLyricLine(line)) {
+        this.hideLyricControls();
+        this.switchPane('cover');
+        return;
+      }
+      this.resetControlsAutoHide();
       this.player.seek(line.startTime / 1000);
+    },
+    /**
+     * 判断一行是否就是当前播放中的那行。
+     * 用播放进度落在哪两行之间来算，与 Touch Bar 的当前行口径保持一致。
+     */
+    isCurrentLyricLine(line) {
+      if (!line) return false;
+      const progress = this.getPlaybackTime();
+      const index = this.lyric.findIndex((item, i) => {
+        const next = this.lyric[i + 1];
+        return (
+          progress >= item.startTime &&
+          (next ? progress < next.startTime : true)
+        );
+      });
+      if (index < 0) return false;
+      return this.lyric[index].startTime === line.startTime;
     },
     onLyricLineDblClick({ line }) {
       this.player.seek(line.startTime / 1000);
@@ -755,10 +1433,10 @@ export default {
       this.player.switchShuffle();
     },
     getCoverColor() {
-      if (!this.active || this.settings.lyricsBackground !== true) return;
+      if (!this.active) return;
       if (!this.currentTrack.al?.picUrl) return;
       const trackID = this.currentTrack.id;
-      const cover = this.currentTrack.al?.picUrl + '?param=256y256';
+      const cover = this.currentTrack.al.picUrl + '?param=256y256';
       if (this.coverImage === cover) return;
       this.coverImage = cover;
       const requestToken = ++this.coverRequestToken;
@@ -767,9 +1445,15 @@ export default {
         .then(palette => {
           if (this._isDestroyed || trackID !== this.currentTrack.id) return;
           if (this.coverRequestToken !== requestToken) return;
-          if (!palette.DarkMuted) return;
-          const originColor = Color.rgb(palette.DarkMuted._rgb);
+          const swatch =
+            palette.DarkMuted || palette.Vibrant || palette.Muted || null;
+          if (!swatch) return;
+          const originColor = Color.rgb(swatch._rgb);
           const color = originColor.darken(0.1).rgb().string();
+          const wantsGradient =
+            this.settings.lyricsBackground === true ||
+            (this.coarsePointer && this.settings.lyricsBackground === 'amll');
+          if (!wantsGradient) return;
           const color2 = originColor.lighten(0.28).rotate(-30).rgb().string();
           this.applyBackground(
             `linear-gradient(to top left, ${color}, ${color2})`
@@ -840,7 +1524,19 @@ export default {
   z-index: 200;
   background: var(--color-body-bg);
   display: flex;
+  // 让出状态栏高度：edge-to-edge 时页面内容从安全区下方开始，
+  // 状态栏区域由下面的取色条与背景层铺满，不会露出黑条
+  padding-top: var(--safe-top, 0px);
+  box-sizing: border-box;
   clip: rect(auto, auto, auto, auto);
+  // 歌词使用系统 CJK 字体栈：iOS 命中苹方，鸿蒙命中 HarmonyOS Sans，
+  // 普通 Android 命中 Noto Sans CJK，Barlow 只作为拉丁字形的回退
+  font-family: 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans CJK SC',
+    'Source Han Sans SC', -apple-system, 'Barlow', ui-sans-serif, system-ui,
+    'Microsoft YaHei', sans-serif;
+
+  // 状态栏区域不再叠独立色条：背景层绝对定位到页面顶部，
+  // 页面只负责用 padding-top 让内容避开安全区，顶部渐变因此与状态栏连续
 }
 
 .lyrics-background {
@@ -857,8 +1553,12 @@ export default {
   filter: blur(50px) contrast(var(--contrast-lyrics-background))
     brightness(var(--brightness-lyrics-background));
   position: absolute;
+  top: 0;
+  left: 0;
   height: 100vh;
   width: 100vw;
+  // 背景层只负责绘制，不能拦截歌词页上的点击
+  pointer-events: none;
 
   .top-right,
   .bottom-left {
@@ -908,8 +1608,11 @@ export default {
 
 .gradient-background {
   position: absolute;
+  top: 0;
+  left: 0;
   height: 100vh;
   width: 100vw;
+  pointer-events: none;
 
   // 两层叠放：隐藏层保留上一组配色，可见层承载新配色并淡入
   .gradient-layer {
@@ -926,7 +1629,8 @@ export default {
 }
 
 .left-side {
-  flex: 1;
+  flex: 0 1 44%;
+  position: relative;
   display: flex;
   justify-content: flex-end;
   margin-right: 32px;
@@ -1082,19 +1786,21 @@ export default {
 }
 
 .cover {
+  --lyrics-cover-size: min(54vmin, 38vw);
   position: relative;
+  transition: opacity 0.18s ease;
 
   .cover-container {
     position: relative;
-    width: 54vh;
-    height: 54vh;
+    width: var(--lyrics-cover-size);
+    height: var(--lyrics-cover-size);
     // 封面的圆角放在图层内部，图层切换时圆角不会跟着变化
     border-radius: 0.75em;
   }
 
   .cover-image {
-    width: 54vh;
-    height: 54vh;
+    width: var(--lyrics-cover-size);
+    height: var(--lyrics-cover-size);
     user-select: none;
 
     ::v-deep .fade-image-layer {
@@ -1106,8 +1812,8 @@ export default {
   .shadow {
     position: absolute;
     top: 12px;
-    height: 54vh;
-    width: 54vh;
+    height: var(--lyrics-cover-size);
+    width: var(--lyrics-cover-size);
     // blur 留在容器上，图层切换只改透明度，投影的模糊程度不会随之变化
     filter: blur(16px) opacity(0.6);
     transform: scale(0.92, 0.96);
@@ -1116,18 +1822,382 @@ export default {
 }
 
 .right-side {
-  flex: 1;
+  --lyrics-controls-height: 33vh;
+  --lyrics-controls-height: 34dvh;
+  flex: 1 1 56%;
+  position: relative;
   font-weight: 600;
   color: var(--color-text);
   margin-right: 24px;
   z-index: 0;
 
+  .lyrics-body {
+    position: relative;
+    height: 100%;
+  }
+
   .lyrics-container {
     position: relative;
     height: 100%;
     padding-left: 78px;
-    max-width: 460px;
+    max-width: 100%;
     transition: 0.5s;
+  }
+}
+
+// 两段式布局的歌词信息条常显，split 布局下隐藏
+.lyric-topbar {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  align-items: center;
+  gap: clamp(0.5rem, 2vw, 0.875rem);
+  padding: 0.5rem calc(var(--safe-right) + 1rem) 0.75rem
+    calc(var(--safe-left) + 1rem);
+  color: var(--color-text);
+  box-sizing: border-box;
+  // 背景直接透出页面渐变，与状态栏保持同色
+  background: transparent;
+  .lyric-topbar-back,
+  .lyric-topbar-action {
+    flex: 0 0 auto;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--color-text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    .svg-icon {
+      width: 1.375rem;
+      height: 1.375rem;
+    }
+  }
+
+  .lyric-topbar-cover,
+  .lyric-topbar-info {
+    cursor: pointer;
+  }
+
+  .lyric-topbar-cover {
+    flex: 0 0 auto;
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    transition: opacity 0.18s ease;
+
+    img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+  }
+
+  .lyric-topbar-info {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .lyric-topbar-title {
+    font-size: var(--font-body);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .lyric-topbar-artist {
+    margin-top: 0.125rem;
+    font-size: 0.8125rem;
+    opacity: 0.58;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+// 歌词态底部控制栏：进度条与上一曲/播放暂停/下一曲，进度与封面面板共用 player
+// 封面/歌词切换的 Hero 动画层
+.lyrics-hero {
+  position: fixed;
+  z-index: 320;
+  overflow: hidden;
+  border-radius: 0.75rem;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transform-origin: 0 0;
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+
+// Hero 动画期间隐藏真实的缩略图与大封面，避免出现两张图
+.lyrics-page.hero-running {
+  .left-side .cover,
+  .lyric-topbar-cover {
+    opacity: 0;
+  }
+}
+
+.lyric-controls {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: clamp(0.5rem, 2vmin, 0.75rem);
+  height: var(--lyrics-controls-height);
+  padding: 0.75rem calc(var(--safe-right) + 1.5rem)
+    calc(var(--safe-bottom) + 1rem) calc(var(--safe-left) + 1.5rem);
+  box-sizing: border-box;
+  color: var(--color-text);
+  // 面板不铺不透明底色，直接透出页面渐变，避免深色主题下出现纯黑方块
+  background: transparent;
+  opacity: 0;
+  transform: translateY(100%);
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+
+  &.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+
+  .lyric-progress {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    > span {
+      min-width: 2.25rem;
+      font-size: 0.8125rem;
+      opacity: 0.58;
+      text-align: center;
+    }
+
+    .slider {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 0.25rem 0;
+    }
+  }
+
+  .lyric-controls-buttons {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(1rem, 5vw, 2rem);
+
+    button {
+      min-width: 3rem;
+      min-height: 3rem;
+    }
+
+    .svg-icon {
+      width: 1.5rem;
+      height: 1.5rem;
+      opacity: 0.88;
+    }
+
+    #lyric-play {
+      width: 3.5rem;
+      height: 3.5rem;
+    }
+
+    #lyric-play .svg-icon {
+      width: 2rem;
+      height: 2rem;
+    }
+  }
+}
+
+.lyrics-page.is-stacked .lyric-controls {
+  display: flex;
+}
+
+// 两段式布局：两个面板互斥显示，封面面板的控件精简为封面、曲目信息、进度与播放控制
+// AMLL 动态背景是画布，同样不接收点击
+.lyrics-page ::v-deep .amll-background-host {
+  pointer-events: none;
+}
+
+.lyrics-page.is-stacked {
+  display: block;
+  overflow: hidden;
+
+  .left-side {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 3.25rem calc(var(--safe-right) + 1rem) var(--safe-bottom)
+      calc(var(--safe-left) + 1rem);
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    overflow-y: auto;
+    box-sizing: border-box;
+
+    > div {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: min(92vw, 30rem);
+      margin: auto 0;
+    }
+
+    .date {
+      display: none;
+    }
+
+    .cover {
+      --lyrics-cover-size: min(92vw, 58vmin);
+      margin-top: 0;
+      cursor: pointer;
+    }
+
+    .controls {
+      max-width: none;
+      width: 100%;
+      margin-top: clamp(0.75rem, 3vmin, 1.5rem);
+      text-align: center;
+
+      .title {
+        margin-top: 0;
+        font-size: var(--font-section);
+      }
+
+      .subtitle {
+        font-size: var(--font-body);
+      }
+
+      .top-part {
+        justify-content: space-between;
+        align-items: center;
+
+        .track-info {
+          flex: 1 1 12rem;
+          min-width: 0;
+          text-align: left;
+        }
+
+        .top-right {
+          display: flex;
+          align-items: center;
+          gap: 0.25rem;
+        }
+
+        // 触摸设备没有音量硬件入口，音量条在封面面板隐藏
+        .volume-control {
+          display: none;
+        }
+
+        .buttons {
+          display: flex;
+          align-items: center;
+
+          button {
+            min-width: 3rem;
+            min-height: 3rem;
+            margin: 0;
+          }
+
+          .svg-icon {
+            height: 1.5rem;
+            width: 1.5rem;
+          }
+        }
+      }
+
+      .progress-bar {
+        margin-top: clamp(0.75rem, 3vmin, 1.5rem);
+
+        span {
+          font-size: 0.8125rem;
+        }
+      }
+
+      .media-controls {
+        margin-top: clamp(0.75rem, 3vmin, 1.5rem);
+        gap: clamp(0.5rem, 2vw, 1rem);
+        flex-wrap: wrap;
+
+        > .button-icon,
+        .middle button {
+          min-width: 3rem;
+          min-height: 3rem;
+          margin: 0;
+        }
+
+        > .button-icon .svg-icon {
+          height: 1.5rem;
+          width: 1.5rem;
+        }
+
+        .middle {
+          padding: 0;
+          gap: clamp(0.25rem, 1.5vw, 0.75rem);
+
+          button#play .svg-icon {
+            height: 2.25rem;
+            width: 2.25rem;
+          }
+        }
+      }
+    }
+  }
+
+  .right-side {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+
+    .lyrics-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      height: auto;
+    }
+
+    // 底部控制面板显示时为它让出高度，歌词区域不落在面板下面
+    &.has-controls .lyrics-body {
+      flex: 0 0 auto;
+      height: calc(100% - var(--lyrics-controls-height));
+    }
+
+    .lyrics-container {
+      max-width: 100%;
+      padding-left: 0;
+    }
+  }
+
+  .lyric-topbar {
+    display: flex;
+  }
+
+  .close-button {
+    top: calc(var(--safe-top) + 0.5rem);
+    right: auto;
+    left: calc(var(--safe-left) + 0.5rem);
+    opacity: 0.88;
   }
 }
 
@@ -1159,6 +2229,41 @@ export default {
   }
 }
 
+// 更多菜单的零尺寸锚点，避免 ContextMenu 的铺满根节点参与页面布局
+.more-menu-anchor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+
+.more-button {
+  position: fixed;
+  top: calc(var(--safe-top) + 0.5rem);
+  right: calc(var(--safe-right) + 0.5rem);
+  z-index: 300;
+  border-radius: 0.75rem;
+  height: 44px;
+  width: 44px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  opacity: 0.88;
+  transition: 0.2s;
+  -webkit-app-region: no-drag;
+
+  .svg-icon {
+    color: var(--color-text);
+    height: 22px;
+    width: 22px;
+  }
+
+  &:hover {
+    background: var(--color-secondary-bg-for-transparent);
+  }
+}
+
 .lyrics-page.no-lyric {
   .left-side {
     transition: all 0.5s;
@@ -1167,20 +2272,10 @@ export default {
   }
 }
 
-@media (max-aspect-ratio: 10/9) {
-  .left-side {
-    display: none;
-  }
-
-  .right-side .lyrics-container {
-    max-width: 100%;
-  }
-}
-
-@media screen and (min-width: 1200px) {
-  .right-side .lyrics-container {
-    max-width: 600px;
-  }
+// 两段式布局没有左右分栏，无歌词时封面保持居中
+.lyrics-page.is-stacked.no-lyric .left-side {
+  transform: none;
+  margin-right: 0;
 }
 
 .slide-up-enter-active,

@@ -242,7 +242,8 @@ export default {
       this.player?.setEnableSpring(enable);
     },
     enableBlur(enable) {
-      this.player?.setEnableBlur(enable);
+      // 拖动查看歌词期间模糊被临时挂起，松手后才按新的设置恢复
+      this.player?.setEnableBlur(enable && !this.blurSuspended);
     },
     enableScale(enable) {
       this.player?.setEnableScale(enable);
@@ -317,6 +318,8 @@ export default {
     this.needsRebuildOnEnable = false;
     // 用户是否手动滚动过歌词且尚未恢复自动对齐，含义见 handleScrollInput
     this.manualScrolled = false;
+    // 拖动歌词查看期间是否临时关闭了模糊
+    this.blurSuspended = false;
     // 鼠标离开歌词区域后等待自动回归的定时器
     this.mouseLeaveResumeTimer = 0;
     // 最后一次滚动输入之后等待自动回归的定时器
@@ -362,6 +365,17 @@ export default {
     );
     host.addEventListener('mouseenter', this.handleHostMouseEnter);
     host.addEventListener('mouseleave', this.handleHostMouseLeave);
+    // 手指抬起就恢复模糊：滚动位置继续保留，用户松手后可以正常阅读
+    host.addEventListener(
+      'touchend',
+      this.handleScrollRelease,
+      PASSIVE_LISTENER_OPTIONS
+    );
+    host.addEventListener(
+      'touchcancel',
+      this.handleScrollRelease,
+      PASSIVE_LISTENER_OPTIONS
+    );
 
     player.setLyricLines(this.lines, this.getCurrentTime());
     this.holdLineTransitions(player, true);
@@ -377,6 +391,8 @@ export default {
     host.removeEventListener('touchmove', this.handleScrollInput);
     host.removeEventListener('mouseenter', this.handleHostMouseEnter);
     host.removeEventListener('mouseleave', this.handleHostMouseLeave);
+    host.removeEventListener('touchend', this.handleScrollRelease);
+    host.removeEventListener('touchcancel', this.handleScrollRelease);
     this.cleanupManualScroll();
     this.stopFrameLoop();
     this.restorePlayerTimeWrite();
@@ -641,7 +657,7 @@ export default {
      * 500 毫秒时才恢复自动对齐，用户滚得太远就再也回不到正在播放的那一行，
      * 因此这里自己安排一次回归。
      */
-    handleScrollInput() {
+    handleScrollInput(event) {
       // 用户重新滚动，正在进行的归位补间到此为止
       const returning = this.returnScroll !== null;
       this.cancelReturnScroll();
@@ -652,11 +668,26 @@ export default {
       // 滚动输入发生说明指针已经落在歌词区域里，鼠标离开的倒计时不再成立
       this.clearMouseLeaveResumeTimer();
       this.manualScrolled = true;
+      // 单纯按下不算拖动，手指真正移动后才临时去掉模糊
+      if (event && event.type === 'touchmove') this.setBlurSuspended(true);
       this.clearScrollIdleResumeTimer();
       this.scrollIdleResumeTimer = window.setTimeout(
         this.handleScrollIdleResumeTimer,
         SCROLL_IDLE_RESUME_DELAY_MS
       );
+    },
+    /** 手指离开歌词区域，立即恢复未播放行的模糊 */
+    handleScrollRelease() {
+      this.setBlurSuspended(false);
+    },
+    /**
+     * 拖动歌词查看时临时关闭模糊，松手后恢复。
+     * 只在状态变化时调用播放器，避免每次触摸都触发一次排版。
+     */
+    setBlurSuspended(suspended) {
+      if (this.blurSuspended === suspended) return;
+      this.blurSuspended = suspended;
+      this.player?.setEnableBlur(this.enableBlur && !suspended);
     },
     /** 指针进入歌词区域说明用户可能正在看歌词，取消鼠标离开后的回归 */
     handleHostMouseEnter() {
@@ -694,6 +725,7 @@ export default {
       this.clearScrollIdleResumeTimer();
       if (!this.manualScrolled) return;
       this.manualScrolled = false;
+      this.setBlurSuspended(false);
       if (!this.player || this.lines.length === 0) return;
       // 用户滚了又滚回原位，没有可走的距离，不必重算排版
       if (Math.abs(this.player.scrollEngine.offset) < 1) return;
@@ -766,6 +798,7 @@ export default {
       this.cancelReturnScroll();
       if (returning) this.player?.resetScroll();
       this.manualScrolled = false;
+      this.setBlurSuspended(false);
     },
     clearMouseLeaveResumeTimer() {
       if (!this.mouseLeaveResumeTimer) return;
@@ -791,6 +824,8 @@ export default {
     // 这里改用普通混合并跟随主题文字颜色，让歌词在任意背景与主题下都清晰可读
     mix-blend-mode: normal;
     --amll-lp-color: var(--color-text);
+    // 触摸设备上 hover 会粘在最后触碰的歌词行上，去掉行底色，只保留当前行样式
+    --amll-lp-hover-bg-color: transparent;
 
     // 非当前行的默认外观只做模糊，明度与当前行一样，当前行因此不够突出。
     // 这里把非当前行一并压暗，当前行保持全亮。
