@@ -15,6 +15,20 @@ module.exports = {
       postcss: {
         plugins: [require('autoprefixer'), require('postcss-nesting')],
       },
+      // 响应式变量与结构规则在每个组件样式里也注入一份，组件可以按作用域直接读取；
+      // global.scss 已显式引入全局副本，这两个文件不再重复注入，避免重复输出
+      sass: {
+        additionalData: (content, loaderContext) => {
+          const resourcePath = loaderContext.resourcePath.replace(/\\/g, '/');
+          if (
+            resourcePath.endsWith('/src/assets/css/responsive.scss') ||
+            resourcePath.endsWith('/src/assets/css/global.scss')
+          ) {
+            return content;
+          }
+          return `@import "~@/assets/css/responsive.scss";\n${content}`;
+        },
+      },
     },
   },
   devServer: {

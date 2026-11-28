@@ -196,26 +196,29 @@ export default {
 <style lang="scss" scoped>
 h1 {
   color: var(--color-text);
-  font-size: 56px;
+  font-size: var(--font-display);
+  overflow-wrap: anywhere;
 }
 .buttons {
   display: flex;
   flex-wrap: wrap;
+  gap: clamp(0.5rem, 1.5vw, 0.75rem) clamp(0.5rem, 2vw, 1rem);
+  margin-bottom: 0.5rem;
 }
 .button {
   user-select: none;
   cursor: pointer;
-  padding: 8px 16px;
-  margin: 10px 16px 6px 0;
+  padding: 0.5rem 1rem;
   display: flex;
   justify-content: center;
   align-items: center;
   font-weight: 600;
-  font-size: 18px;
-  border-radius: 10px;
+  font-size: var(--font-body);
+  border-radius: var(--radius-md);
   background-color: var(--color-secondary-bg);
   color: var(--color-secondary);
   transition: 0.2s;
+  min-height: var(--control-size);
 
   &:hover {
     background-color: var(--color-primary-bg);
@@ -227,50 +230,51 @@ h1 {
   color: var(--color-primary);
 }
 .panel {
-  margin-top: 10px;
+  margin-top: 0.75rem;
   background: var(--color-secondary-bg);
-  border-radius: 10px;
-  padding: 8px;
+  border-radius: var(--radius-md);
+  padding: clamp(0.5rem, 2vw, 1rem);
   color: var(--color-text);
 
   .big-cat {
     display: flex;
-    margin-bottom: 32px;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.5rem clamp(0.75rem, 2vw, 1.5rem);
+    margin-bottom: clamp(1rem, 3vw, 2rem);
   }
 
   .name {
-    font-size: 24px;
+    font-size: var(--font-section);
     font-weight: 700;
     opacity: 0.68;
-    margin-left: 24px;
-    min-width: 54px;
-    height: 26px;
-    margin-top: 8px;
+    flex: 0 0 auto;
+    min-width: 3.4em;
+    margin: 0.125rem 0 0;
   }
   .cats {
-    margin-left: 24px;
+    flex: 1 1 16rem;
+    min-width: 0;
     display: flex;
     flex-wrap: wrap;
+    gap: 0.25rem 0;
   }
   .cat {
     user-select: none;
-    margin: 4px 0px 0 0;
     display: flex;
-    // justify-content: center;
     align-items: center;
     font-weight: 500;
-    font-size: 16px;
+    font-size: var(--font-body);
     transition: 0.2s;
-    min-width: 98px;
+    flex: 0 0 auto;
 
     span {
       display: flex;
       justify-content: center;
       align-items: center;
       cursor: pointer;
-      padding: 6px 12px;
-      height: 26px;
-      border-radius: 10px;
+      padding: 0.375rem 0.75rem;
+      border-radius: var(--radius-md);
       opacity: 0.88;
       &:hover {
         opacity: 1;
@@ -285,19 +289,19 @@ h1 {
 }
 
 .playlists {
-  margin-top: 24px;
+  margin-top: var(--section-space);
 }
 
 .load-more {
   display: flex;
   justify-content: center;
-  margin-top: 32px;
+  margin-top: var(--section-space);
 }
 
 .button.more {
   .svg-icon {
-    height: 24px;
-    width: 24px;
+    height: 1.5em;
+    width: 1.5em;
   }
 }
 </style>

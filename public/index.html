@@ -1,25 +1,54 @@
 <!DOCTYPE html>
 <html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <link rel="icon" href="<%= BASE_URL %>favicon.ico" />
+    <script>
+      // 首屏布局状态：在样式与脚本生效之前写入，避免加载过程中先出现一次错误布局。
+      // 阈值与 src/utils/layout.js 的 LAYOUT_THRESHOLDS 保持一致，统一按根字号缩放。
+      (function () {
+        var root = document.documentElement;
+        var width = Math.max(root.clientWidth || 0, window.innerWidth || 0);
+        var viewport = window.visualViewport;
+        var height = Math.round(
+          (viewport && viewport.height) || window.innerHeight || 0
+        );
+        var rootFontSize = parseFloat(getComputedStyle(root).fontSize) || 16;
+        var scale = rootFontSize / 16;
+        root.setAttribute(
+          'data-layout',
+          width < 52 * 16 * scale || height < 30 * 16 * scale
+            ? 'compact'
+            : 'regular'
+        );
+        root.setAttribute(
+          'data-lyrics',
+          width >= 54 * 16 * scale && height >= 30 * 16 * scale
+            ? 'split'
+            : 'stacked'
+        );
+        root.style.setProperty('--app-width', width + 'px');
+        root.style.setProperty('--app-height', height + 'px');
+      })();
+    </script>
+    <title> <%= htmlWebpackPlugin.options.title %> </title>
+  </head>
 
-<head>
-  <meta charset="utf-8" />
-  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-  <meta name="referrer" content="no-referrer" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <link rel="icon" href="<%= BASE_URL %>favicon.ico" />
-  <title>
-    <%= htmlWebpackPlugin.options.title %>
-  </title>
-</head>
-
-<body>
-  <noscript>
-    <strong>We're sorry but <%= htmlWebpackPlugin.options.title %> doesn't work
+  <body>
+    <noscript>
+      <strong
+        >We're sorry but <%= htmlWebpackPlugin.options.title %> doesn't work
         properly without JavaScript enabled. Please enable it to
-        continue.</strong>
-  </noscript>
-  <div id="app"></div>
-  <!-- built files will be auto injected -->
-</body>
-
+        continue.</strong
+      >
+    </noscript>
+    <div id="app"></div>
+    <!-- built files will be auto injected -->
+  </body>
 </html>

@@ -44,6 +44,8 @@ export default {
 <style lang="scss" scoped>
 h1 {
   color: var(--color-text);
-  font-size: 56px;
+  font-size: var(--font-display);
+  margin: 0 0 clamp(1rem, 2vw, 1.5rem);
+  overflow-wrap: anywhere;
 }
 </style>

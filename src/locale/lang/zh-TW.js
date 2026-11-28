@@ -205,6 +205,11 @@ export default {
       dynamic: '動態（GPU 占用較高）',
       meshGradient: '流動漸層（GPU 占用較高）',
     },
+    amllEnableWordLevel: '逐字歌詞',
+    apiBaseUrl: '介面伺服器位址',
+    apiBaseUrlDescription:
+      '例如 http://192.168.1.10:3000，留空則使用建置時注入的位址。',
+    apiBaseUrlReloadTip: '介面位址已儲存，重新載入資料後生效。',
     amllEnableSpring: '歌詞使用彈簧動畫',
     amllEnableBlur: '模糊非目前歌詞行',
     amllEnableScale: '縮放非目前歌詞行',
@@ -280,6 +285,18 @@ export default {
     cardiacMode: '心動模式',
     copyLyric: '複製歌詞',
     copyLyricWithTranslation: '複製歌詞（含翻譯）',
+  },
+  setup: {
+    title: '連接介面服務',
+    description:
+      '手機上的 YesPlayMusic 需要存取一台執行網易雲介面服務的電腦。請填寫電腦的區域網路位址，手機與電腦連在同一個 Wi-Fi。',
+    placeholder: 'http://192.168.1.10:3000',
+    connect: '儲存並進入',
+    checking: '正在偵測連線…',
+    success: '連線成功',
+    failed: '連不上這個位址，請檢查位址、連接埠與網路。',
+    enterAnyway: '仍然進入，稍後在設定裡修改',
+    help: '在電腦的專案目錄執行 bash scripts/dev-api.sh，啟動後保持執行。',
   },
   toast: {
     savedToPlaylist: '已新增至歌單',

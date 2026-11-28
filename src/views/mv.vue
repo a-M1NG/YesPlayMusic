@@ -1,6 +1,6 @@
 <template>
   <div class="mv-page">
-    <div class="current-video">
+    <div class="current-video" data-layout-block="page-header">
       <div class="video">
         <video ref="videoPlayer" class="plyr"></video>
       </div>
@@ -168,24 +168,27 @@ export default {
 
 .mv-page {
   width: 100%;
-  margin-top: 32px;
+  margin-top: clamp(1rem, 2vw, 2rem);
 }
 .current-video {
   width: 100%;
 }
 .video {
-  border-radius: 16px;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-md);
   background: transparent;
   overflow: hidden;
-  max-height: 100vh;
 }
 
 .video-info {
   margin-top: 12px;
   color: var(--color-text);
   .title {
-    font-size: 24px;
+    font-size: var(--font-section);
     font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
   }
   .artist {
     font-size: 14px;
@@ -201,9 +204,9 @@ export default {
 }
 
 .more-video {
-  margin-top: 48px;
+  margin-top: var(--section-space);
   .section-title {
-    font-size: 18px;
+    font-size: var(--font-section);
     font-weight: 600;
     color: var(--color-text);
     opacity: 0.88;

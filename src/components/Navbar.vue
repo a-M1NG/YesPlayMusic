@@ -1,6 +1,9 @@
 <template>
   <div>
-    <nav :class="{ 'has-custom-titlebar': hasCustomTitlebar }">
+    <nav
+      :class="{ 'has-custom-titlebar': hasCustomTitlebar }"
+      data-layout-block="nav"
+    >
       <Win32Titlebar v-if="enableWin32Titlebar" />
       <LinuxTitlebar v-if="enableLinuxTitlebar" />
       <div class="navigation-buttons">
@@ -180,22 +183,14 @@ nav {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  height: 64px;
-  padding: {
-    right: 10vw;
-    left: 10vw;
-  }
+  height: calc(var(--nav-height) + var(--safe-top));
+  padding: var(--safe-top) max(var(--gutter), var(--safe-right)) 0
+    max(var(--gutter), var(--safe-left));
   backdrop-filter: saturate(180%) blur(20px);
 
   background-color: var(--color-navbar-bg);
   z-index: 100;
   -webkit-app-region: drag;
-}
-
-@media (max-width: 1336px) {
-  nav {
-    padding: 0 max(5vw, 90px);
-  }
 }
 
 @supports (-moz-appearance: none) {
@@ -210,7 +205,7 @@ nav.has-custom-titlebar {
 }
 
 .navigation-buttons {
-  flex: 1;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   .svg-icon {
@@ -221,22 +216,19 @@ nav.has-custom-titlebar {
     -webkit-app-region: no-drag;
   }
 }
-@media (max-width: 970px) {
-  .navigation-buttons {
-    flex: unset;
-  }
-}
 
 .navigation-links {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   justify-content: center;
   text-transform: uppercase;
   user-select: none;
   a {
     -webkit-app-region: no-drag;
-    font-size: 18px;
+    font-size: clamp(0.875rem, 0.8rem + 0.5vw, 1.125rem);
     font-weight: 700;
+    white-space: nowrap;
     text-decoration: none;
     border-radius: 6px;
     padding: 6px 10px;
@@ -244,8 +236,8 @@ nav.has-custom-titlebar {
     transition: 0.2s;
     -webkit-user-drag: none;
     margin: {
-      right: 12px;
-      left: 12px;
+      right: clamp(4px, 0.8vw, 12px);
+      left: clamp(4px, 0.8vw, 12px);
     }
     &:hover {
       background: var(--color-secondary-bg-for-transparent);
@@ -270,6 +262,8 @@ nav.has-custom-titlebar {
 .search-box {
   display: flex;
   justify-content: flex-end;
+  flex: 1 1 auto;
+  min-width: 0;
   -webkit-app-region: no-drag;
 
   .container {
@@ -278,7 +272,8 @@ nav.has-custom-titlebar {
     height: 32px;
     background: var(--color-secondary-bg-for-transparent);
     border-radius: 8px;
-    width: 200px;
+    width: min(12.5rem, 100%);
+    min-width: 0;
   }
 
   .svg-icon {
@@ -293,10 +288,11 @@ nav.has-custom-titlebar {
   }
 
   input {
-    font-size: 16px;
+    font-size: var(--font-body);
     border: none;
     background: transparent;
-    width: 96%;
+    width: 100%;
+    min-width: 0;
     font-weight: 600;
     margin-top: -1px;
     color: var(--color-text);
@@ -324,14 +320,16 @@ nav.has-custom-titlebar {
 }
 
 .right-part {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   .avatar {
+    flex: 0 0 auto;
     user-select: none;
     height: 30px;
-    margin-left: 12px;
+    margin-left: clamp(6px, 1vw, 12px);
     vertical-align: -7px;
     border-radius: 50%;
     cursor: pointer;

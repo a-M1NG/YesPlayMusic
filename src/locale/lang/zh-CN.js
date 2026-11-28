@@ -207,6 +207,11 @@ export default {
       dynamic: '动态（GPU 占用较高）',
       meshGradient: '流动渐变（GPU 占用较高）',
     },
+    amllEnableWordLevel: '逐字歌词',
+    apiBaseUrl: '接口服务器地址',
+    apiBaseUrlDescription:
+      '例如 http://192.168.1.10:3000，留空则使用构建时注入的地址。',
+    apiBaseUrlReloadTip: '接口地址已保存，重新加载数据后生效。',
     amllEnableSpring: '歌词使用弹簧动画',
     amllEnableBlur: '模糊非当前歌词行',
     amllEnableScale: '缩放非当前歌词行',
@@ -283,6 +288,18 @@ export default {
     cardiacMode: '心动模式',
     copyLyric: '复制歌词',
     copyLyricWithTranslation: '复制歌词（含翻译）',
+  },
+  setup: {
+    title: '连接接口服务',
+    description:
+      '手机上的 YesPlayMusic 需要访问一台运行网易云接口服务的电脑。请填写电脑的局域网地址，手机与电脑连在同一个 Wi-Fi。',
+    placeholder: 'http://192.168.1.10:3000',
+    connect: '保存并进入',
+    checking: '正在检测连接…',
+    success: '连接成功',
+    failed: '连接不上这个地址，请检查地址、端口与网络。',
+    enterAnyway: '仍然进入，稍后在设置里修改',
+    help: '在电脑的项目目录运行 bash scripts/dev-api.sh，启动后保持运行。',
   },
   toast: {
     savedToPlaylist: '已添加到歌单',

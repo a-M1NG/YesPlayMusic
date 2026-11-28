@@ -217,7 +217,7 @@
 import { mapActions, mapMutations, mapState } from 'vuex';
 import { randomNum, dailyTask } from '@/utils/common';
 import { isAccountLoggedIn } from '@/utils/auth';
-import { uploadSong } from '@/api/user';
+import { userRecentPlaylists, uploadSong } from '@/api/user';
 import { getLyric } from '@/api/track';
 import NProgress from 'nprogress';
 import locale from '@/locale';
@@ -248,6 +248,8 @@ export default {
       lyric: undefined,
       currentTab: 'playlists',
       playHistoryMode: 'week',
+      // 最近播放的歌单，键为歌单 id，值为播放时间的毫秒时间戳
+      recentPlaylistTimes: {},
     };
   },
   computed: {
@@ -284,12 +286,18 @@ export default {
     filterPlaylists() {
       const playlists = this.liked.playlists.slice(1);
       const userId = this.data.user.userId;
+      let filtered = playlists;
       if (this.playlistFilter === 'mine') {
-        return playlists.filter(p => p.creator.userId === userId);
+        filtered = playlists.filter(p => p.creator.userId === userId);
       } else if (this.playlistFilter === 'liked') {
-        return playlists.filter(p => p.creator.userId !== userId);
+        filtered = playlists.filter(p => p.creator.userId !== userId);
       }
-      return playlists;
+      // 近期播放过的歌单排在前面，没有播放记录的歌单保持接口原有顺序
+      const recentPlaylistTimes = this.recentPlaylistTimes;
+      return [...filtered].sort(
+        (a, b) =>
+          (recentPlaylistTimes[b.id] || 0) - (recentPlaylistTimes[a.id] || 0)
+      );
     },
     playHistoryList() {
       if (this.show && this.playHistoryMode === 'week') {
@@ -330,11 +338,34 @@ export default {
       }
       this.$store.dispatch('fetchLikedSongs');
       this.$store.dispatch('fetchLikedPlaylist');
+      this.fetchRecentPlaylistTimes();
       this.$store.dispatch('fetchLikedAlbums');
       this.$store.dispatch('fetchLikedArtists');
       this.$store.dispatch('fetchLikedMVs');
       this.$store.dispatch('fetchCloudDisk');
       this.$store.dispatch('fetchPlayHistory');
+    },
+    /**
+     * 读取最近播放的歌单，用于把库页歌单按播放时间排序。
+     *
+     * 接口返回 body.data.list，每行形如
+     * { resourceId, playTime, resourceType, data }，playTime 是毫秒时间戳。
+     */
+    fetchRecentPlaylistTimes() {
+      if (!isAccountLoggedIn()) return;
+      userRecentPlaylists({ limit: 1000 }).then(response => {
+        const rows = Array.isArray(response?.data?.list)
+          ? response.data.list
+          : [];
+        const recentPlaylistTimes = {};
+        for (const row of rows) {
+          const id = row?.data?.id ?? row?.resourceId;
+          const playTime = Number(row?.playTime);
+          if (!id || !Number.isFinite(playTime) || playTime <= 0) continue;
+          recentPlaylistTimes[id] = playTime;
+        }
+        this.recentPlaylistTimes = recentPlaylistTimes;
+      });
     },
     playLikedSongs() {
       this.$store.state.player.playPlaylistByID(
@@ -419,14 +450,16 @@ export default {
 
 <style lang="scss" scoped>
 h1 {
-  font-size: 42px;
+  font-size: var(--font-display);
   color: var(--color-text);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
   .avatar {
-    height: 44px;
-    margin-right: 12px;
-    vertical-align: -7px;
+    height: clamp(2rem, 1.6rem + 1.4vw, 2.75rem);
+    margin-right: 0;
     border-radius: 50%;
     border: rgba(0, 0, 0, 0.2);
   }
@@ -434,21 +467,25 @@ h1 {
 
 .section-one {
   display: flex;
-  margin-top: 24px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: clamp(1rem, 3vw, 2.25rem);
+  margin-top: clamp(1rem, 2vw, 1.5rem);
   .songs {
-    flex: 7;
-    margin-top: 8px;
-    margin-left: 36px;
+    flex: 7 1 24rem;
+    min-width: 0;
+    margin-top: 0.5rem;
     overflow: hidden;
   }
 }
 
 .liked-songs {
-  flex: 3;
-  margin-top: 8px;
+  flex: 3 1 16rem;
+  min-width: 0;
+  margin-top: 0.5rem;
   cursor: pointer;
-  border-radius: 16px;
-  padding: 18px 24px;
+  border-radius: var(--radius-md);
+  padding: clamp(1rem, 2vw, 1.5rem);
   display: flex;
   flex-direction: column;
   transition: all 0.4s;
@@ -458,16 +495,19 @@ h1 {
 
   .bottom {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
+    gap: 0.5rem;
     color: var(--color-primary);
 
     .title {
-      font-size: 24px;
+      font-size: var(--font-section);
       font-weight: 700;
+      overflow-wrap: anywhere;
     }
     .sub-title {
-      font-size: 15px;
+      font-size: var(--font-body);
       margin-top: 2px;
     }
 
@@ -476,8 +516,9 @@ h1 {
       display: flex;
       justify-content: center;
       align-items: center;
-      height: 44px;
-      width: 44px;
+      height: clamp(2.5rem, 2.25rem + 0.8vw, 2.75rem);
+      width: clamp(2.5rem, 2.25rem + 0.8vw, 2.75rem);
+      flex: 0 0 auto;
       background: var(--color-primary-gradient);
       border-radius: 50%;
       transition: 0.2s;
@@ -486,9 +527,9 @@ h1 {
 
       .svg-icon {
         color: var(--color-primary-bg);
-        margin-left: 4px;
-        height: 16px;
-        width: 16px;
+        margin-left: 0.25rem;
+        height: clamp(0.875rem, 0.8rem + 0.3vw, 1rem);
+        width: clamp(0.875rem, 0.8rem + 0.3vw, 1rem);
       }
       &:hover {
         transform: scale(1.06);
@@ -504,36 +545,43 @@ h1 {
     flex: 1;
     display: flex;
     flex-wrap: wrap;
-    font-size: 14px;
+    font-size: var(--font-body);
     opacity: 0.88;
     color: var(--color-primary);
     p {
       margin-top: 2px;
+      overflow-wrap: anywhere;
     }
   }
 }
 
 .section-two {
-  margin-top: 54px;
-  min-height: calc(100vh - 182px);
+  margin-top: var(--section-space);
+  min-height: calc(
+    var(--app-height, 100vh) - var(--player-height) - var(--nav-height)
+  );
 }
 
 .tabs-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  margin-bottom: 24px;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: clamp(1rem, 2vw, 1.5rem);
 }
 
 .tabs {
   display: flex;
   flex-wrap: wrap;
-  font-size: 18px;
+  gap: 0.25rem 0.5rem;
+  font-size: var(--font-body);
   color: var(--color-text);
   .tab {
     font-weight: 600;
-    padding: 8px 14px;
-    margin-right: 14px;
-    border-radius: 8px;
+    padding: 0.5rem 0.875rem;
+    margin-right: 0;
+    border-radius: var(--radius-md);
     cursor: pointer;
     user-select: none;
     transition: 0.2s;
@@ -553,16 +601,16 @@ h1 {
     padding: 0;
     overflow: hidden;
     .text {
-      padding: 8px 3px 8px 14px;
+      padding: 0.5rem 0.1875rem 0.5rem 0.875rem;
     }
     .icon {
       height: 100%;
       display: flex;
       align-items: center;
-      padding: 0 8px 0 3px;
+      padding: 0 0.5rem 0 0.1875rem;
       .svg-icon {
-        height: 16px;
-        width: 16px;
+        height: 1em;
+        width: 1em;
       }
     }
   }
@@ -570,18 +618,20 @@ h1 {
 
 button.tab-button {
   color: var(--color-text);
-  border-radius: 8px;
-  padding: 0 14px;
+  border-radius: var(--radius-md);
+  padding: 0 clamp(0.5rem, 1.5vw, 0.875rem);
+  min-height: var(--control-size);
   display: flex;
   justify-content: center;
   align-items: center;
   transition: 0.2s;
   opacity: 0.68;
   font-weight: 500;
+  font-size: var(--font-body);
   .svg-icon {
-    width: 14px;
-    height: 14px;
-    margin-right: 8px;
+    width: 0.875em;
+    height: 0.875em;
+    margin-right: 0.5rem;
   }
   &:hover {
     opacity: 1;
@@ -595,13 +645,14 @@ button.tab-button {
 
 button.playHistory-button {
   color: var(--color-text);
-  border-radius: 8px;
-  padding: 6px 8px;
-  margin-bottom: 12px;
-  margin-right: 4px;
+  border-radius: var(--radius-md);
+  padding: 0.375rem 0.5rem;
+  min-height: var(--control-size);
+  margin: 0 0.25rem 0.75rem 0;
   transition: 0.2s;
   opacity: 0.68;
   font-weight: 500;
+  font-size: var(--font-body);
   cursor: pointer;
   &:hover {
     opacity: 1;

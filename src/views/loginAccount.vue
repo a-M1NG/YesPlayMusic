@@ -304,7 +304,11 @@ export default {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  margin-top: 32px;
+  box-sizing: border-box;
+  min-height: calc(
+    var(--app-height, 100vh) - var(--nav-height) - var(--player-height)
+  );
+  padding: 1rem 0;
 }
 
 .login-container {
@@ -312,6 +316,7 @@ export default {
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  width: min(18.75rem, 100%);
 }
 
 .title {
@@ -350,7 +355,9 @@ export default {
     height: 46px;
     background: var(--color-secondary-bg);
     border-radius: 8px;
-    width: 300px;
+    width: 100%;
+    box-sizing: border-box;
+    min-width: 0;
   }
 
   .svg-icon {
@@ -365,7 +372,9 @@ export default {
 
   .inputs {
     display: flex;
+    flex: 1;
     width: 85%;
+    min-width: 0;
   }
 
   input {
@@ -399,6 +408,10 @@ export default {
   }
 }
 
+.confirm {
+  width: 100%;
+}
+
 .confirm button {
   display: flex;
   align-items: center;
@@ -412,7 +425,8 @@ export default {
   transition: 0.2s;
   padding: 8px;
   width: 100%;
-  width: 300px;
+  min-height: 2.75rem;
+  box-sizing: border-box;
   &:hover {
     transform: scale(1.06);
   }
@@ -432,7 +446,9 @@ export default {
 }
 
 .notice {
-  width: 300px;
+  width: min(18.75rem, 100%);
+  max-width: 100%;
+  box-sizing: border-box;
   border-top: 1px solid rgba(128, 128, 128);
   margin-top: 48px;
   padding-top: 12px;
@@ -482,6 +498,14 @@ button.loading {
   padding: 24px 24px 21px 24px;
   border-radius: 1.25rem;
   margin-bottom: 12px;
+  max-width: 100%;
+  box-sizing: border-box;
+  img {
+    display: block;
+    width: min(70vw, 100%);
+    max-width: 100%;
+    height: auto;
+  }
 }
 .qr-code-info {
   color: var(--color-text);

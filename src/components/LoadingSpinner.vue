@@ -31,13 +31,21 @@ export default {
 }
 
 .ring {
-  width: 14%;
-  height: 14%;
+  // 圆环在封面很小时保持可见，封面很大时不过分夸张
+  width: clamp(1.25rem, 14%, 3rem);
+  height: clamp(1.25rem, 14%, 3rem);
   box-sizing: border-box;
-  border: 3px solid rgba(255, 255, 255, 0.28);
+  border: clamp(2px, 0.4vw, 3px) solid rgba(255, 255, 255, 0.28);
   border-top-color: rgba(255, 255, 255, 0.88);
   border-radius: 50%;
   animation: loading-spinner-rotate 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring {
+    animation: none;
+    border-top-color: rgba(255, 255, 255, 0.72);
+  }
 }
 
 @keyframes loading-spinner-rotate {

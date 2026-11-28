@@ -70,7 +70,11 @@ export default {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  height: calc(100vh - 192px);
+  box-sizing: border-box;
+  min-height: calc(
+    var(--app-height, 100vh) - var(--nav-height) - var(--player-height)
+  );
+  padding: 1rem 0;
 }
 
 .section-1 {
@@ -79,7 +83,7 @@ export default {
   align-items: center;
   img {
     height: 64px;
-    margin: 20px;
+    margin: clamp(0.5rem, 2vw, 1.25rem);
   }
   .svg-icon {
     height: 24px;
@@ -92,6 +96,7 @@ export default {
   display: flex;
   align-items: center;
   flex-direction: column;
+  width: 100%;
 }
 .card {
   cursor: pointer;
@@ -103,7 +108,8 @@ export default {
   background: #eaeffd;
   border-radius: 8px;
   height: 128px;
-  width: 300px;
+  width: min(18.75rem, 100%);
+  max-width: 100%;
   transition: all 0.3s;
   padding-left: 22px;
   box-sizing: border-box;

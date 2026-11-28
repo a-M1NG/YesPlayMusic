@@ -160,7 +160,7 @@ export default {
   z-index: 1000;
 
   #thumbContainer {
-    margin-top: 64px;
+    margin-top: calc(var(--nav-height) + var(--safe-top));
     div {
       transition: background 0.4s;
       position: absolute;
@@ -185,6 +185,13 @@ export default {
 #scrollbar.on-drag {
   left: 0;
   width: auto;
+}
+
+// 触摸设备没有常驻鼠标指针，自定义滚动条不再提供有效信息
+@media (pointer: coarse) {
+  #scrollbar {
+    display: none;
+  }
 }
 
 .fade-enter-active,

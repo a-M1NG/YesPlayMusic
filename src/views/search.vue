@@ -228,16 +228,19 @@ export default {
 <style lang="scss" scoped>
 .section-title {
   font-weight: 600;
-  font-size: 22px;
+  font-size: var(--font-section);
   opacity: 0.88;
   color: var(--color-text);
-  margin-bottom: 16px;
+  margin-bottom: clamp(0.5rem, 1.5vw, 1rem);
 
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 0.25rem 1rem;
+  overflow-wrap: anywhere;
   a {
-    font-size: 13px;
+    font-size: var(--font-body);
     font-weight: 600;
     opacity: 0.68;
   }
@@ -246,21 +249,23 @@ export default {
 .row {
   display: flex;
   flex-wrap: wrap;
-  margin-top: 32px;
+  gap: clamp(1.5rem, 3vw, 3rem);
+  margin-top: clamp(1rem, 2.5vw, 2rem);
 
   .artists {
-    flex: 1;
-    margin-right: 8rem;
+    flex: 1 1 18rem;
+    min-width: 0;
   }
   .albums {
-    flex: 1;
+    flex: 1 1 18rem;
+    min-width: 0;
   }
 }
 
 .tracks,
 .music-videos,
 .playlists {
-  margin-top: 46px;
+  margin-top: var(--section-space);
 }
 
 .no-results {
@@ -269,7 +274,9 @@ export default {
   right: 0;
   left: 0;
   bottom: 64px;
-  font-size: 24px;
+  padding: 0 var(--gutter);
+  font-size: var(--font-section);
+  text-align: center;
   color: var(--color-text);
   opacity: 0.38;
   display: flex;
@@ -277,12 +284,15 @@ export default {
   align-items: center;
   div {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     align-items: center;
+    gap: 0.5rem;
   }
   .svg-icon {
-    height: 24px;
-    width: 24px;
-    margin-right: 16px;
+    height: 1em;
+    width: 1em;
+    margin-right: 0;
   }
 }
 </style>

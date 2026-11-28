@@ -84,46 +84,25 @@ export default {
 
 <style lang="scss" scoped>
 .mv-row {
-  --col-num: 5;
-  display: grid;
-  grid-template-columns: repeat(var(--col-num), 1fr);
-  gap: 36px 24px;
-  padding: var(--main-content-padding);
+  display: flex;
+  flex-wrap: wrap;
+  gap: clamp(1.5rem, 2.5vw, 2.25rem) clamp(0.75rem, 1.5vw, 1.5rem);
+  padding: var(--main-content-padding, 0);
 }
 
 .mv-row.without-padding {
   padding: 0;
 }
 
-@media (max-width: 900px) {
-  .mv-row {
-    --col-num: 4;
-  }
-}
-
-@media (max-width: 800px) {
-  .mv-row {
-    --col-num: 3;
-  }
-}
-
-@media (max-width: 700px) {
-  .mv-row {
-    --col-num: 2;
-  }
-}
-
-@media (max-width: 550px) {
-  .mv-row {
-    --col-num: 1;
-  }
-}
-
 .mv {
+  // 基准宽度随视口增长，再由 flex-wrap 决定一行放几个，不使用宽度断点
+  flex: 1 1 clamp(11rem, 16vw, 15rem);
+  min-width: 0;
+  max-width: 100%;
   color: var(--color-text);
 
   .title {
-    font-size: 16px;
+    font-size: var(--font-body);
     font-weight: 600;
     opacity: 0.88;
     display: -webkit-box;
@@ -133,7 +112,7 @@ export default {
     word-break: break-all;
   }
   .artist {
-    font-size: 12px;
+    font-size: clamp(0.75rem, 0.7rem + 0.2vw, 0.875rem);
     opacity: 0.68;
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -150,8 +129,10 @@ export default {
   }
 }
 img {
-  border-radius: 0.75em;
+  border-radius: var(--radius-md);
   width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
   user-select: none;
 }
 
@@ -164,7 +145,7 @@ img {
   transform: scale(0.9, 0.9);
   z-index: -1;
   background-size: cover;
-  border-radius: 0.75em;
+  border-radius: var(--radius-md);
 }
 
 .fade-enter-active,

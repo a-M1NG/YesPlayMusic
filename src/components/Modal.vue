@@ -33,7 +33,7 @@ export default {
     },
     width: {
       type: String,
-      default: '50vw',
+      default: 'min(50rem, 100%)',
     },
     clickOutsideHide: {
       type: Boolean,
@@ -41,7 +41,7 @@ export default {
     },
     minWidth: {
       type: String,
-      default: 'calc(min(23rem, 100vw))',
+      default: 'min(23rem, 100%)',
     },
   },
   computed: {
@@ -73,6 +73,11 @@ export default {
   display: flex;
   justify-content: center;
   align-items: center;
+  box-sizing: border-box;
+  padding: calc(var(--gutter) + var(--safe-top))
+    max(var(--gutter), var(--safe-right))
+    calc(var(--gutter) + var(--safe-bottom))
+    max(var(--gutter), var(--safe-left));
   z-index: 1000;
 }
 
@@ -81,15 +86,15 @@ export default {
   box-shadow: 0 12px 16px -8px rgba(0, 0, 0, 0.1);
   border: 1px solid rgba(0, 0, 0, 0.08);
   backdrop-filter: blur(12px) opacity(1);
-  padding: 24px 0;
-  border-radius: 12px;
-  width: 50vw;
+  padding: clamp(12px, 2vw, 24px) 0;
+  border-radius: var(--radius-md);
   margin: auto 0;
-  font-size: 14px;
+  font-size: clamp(0.8125rem, 0.8rem + 0.15vw, 0.875rem);
   z-index: 100;
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 128px - 64px);
+  max-width: 100%;
+  max-height: calc(var(--app-height, 100vh) - 2 * var(--gutter));
 
   ::-webkit-scrollbar {
     width: 4px;
@@ -113,17 +118,18 @@ export default {
 .content {
   overflow: auto;
   overflow-x: hidden;
-  padding: 0 24px;
+  padding: 0 clamp(12px, 2vw, 24px);
+  min-height: 0;
 }
 
 .header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin: 0 24px 24px 24px;
+  margin: 0 clamp(12px, 2vw, 24px) clamp(12px, 2vw, 24px);
   .title {
     font-weight: 600;
-    font-size: 20px;
+    font-size: var(--font-section);
   }
   button {
     color: var(--color-text);
@@ -148,7 +154,7 @@ export default {
 
 .footer {
   padding-top: 16px;
-  margin: 16px 24px 24px 24px;
+  margin: 16px clamp(12px, 2vw, 24px) clamp(12px, 2vw, 24px);
   border-top: 1px solid rgba(128, 128, 128, 0.18);
   display: flex;
   justify-content: flex-end;

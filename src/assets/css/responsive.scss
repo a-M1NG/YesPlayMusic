@@ -1,0 +1,139 @@
+// 可用空间驱动的响应式基础层。
+// 变量统一使用 clamp()/min()/max()/rem；结构性切换只读取 data-layout 与 data-lyrics。
+// Electron 13 对应 Chromium 91，不使用容器查询、dvh 与按宽度断点的媒体查询。
+// 结构选择器带上 html 前缀，保证优先级高于组件 scoped 样式。
+
+:root {
+  --gutter: clamp(0.75rem, 4vw, 10vw);
+  --section-space: clamp(1.75rem, 1rem + 3vw, 3.5rem);
+  --font-display: clamp(1.5rem, 1rem + 2.6vw, 3.5rem);
+  --font-section: clamp(1.125rem, 0.9rem + 1vw, 1.75rem);
+  --font-body: clamp(0.9375rem, 0.9rem + 0.2vw, 1.0625rem);
+  --cover-min: 8.25rem;
+  --cover-size: clamp(7rem, 38vw, 18rem);
+  --nav-height: clamp(3rem, 2.6rem + 0.8vw, 4rem);
+  --player-height: clamp(3rem, 2.6rem + 0.8vw, 4rem);
+  --tabbar-height: clamp(3rem, 2.8rem + 0.6vw, 3.5rem);
+  --radius-md: clamp(0.5rem, 0.4rem + 0.4vw, 0.75rem);
+  --control-size: clamp(2rem, 1.75rem + 1vw, 2.5rem);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
+// 底部主导航只在紧凑布局出现，其他布局由顶部导航承担
+.mobile-tab-bar {
+  display: none;
+}
+
+html[data-layout='compact'] .mobile-tab-bar {
+  display: flex;
+}
+
+// 紧凑布局隐藏顶部文字导航，导航改由底部 tab bar 提供
+html[data-layout='compact'] .navigation-links {
+  display: none;
+}
+
+// 紧凑布局的播放器让出底部 tab bar 的位置
+html[data-layout='compact'] .player {
+  bottom: calc(var(--tabbar-height) + var(--safe-bottom));
+}
+
+// 紧凑布局只保留播放器里的播放、下一首、队列与歌词入口
+html[data-layout='compact'] .player .volume-control,
+html[data-layout='compact'] .player .like-button,
+html[data-layout='compact']
+  .player
+  .right-control-buttons
+  .button-icon:not(.lyrics-button):not(.queue-button),
+html[data-layout='compact']
+  .player
+  .middle-control-buttons
+  .container
+  > .button-icon:first-child {
+  display: none;
+}
+
+html[data-layout='compact'] .player .middle-control-buttons .container {
+  padding: 0;
+}
+
+html[data-layout='compact']
+  .player
+  .middle-control-buttons
+  .container
+  .button-icon {
+  margin: 0 2px;
+}
+
+html[data-layout='compact'] .player .middle-control-buttons .play {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+html[data-layout='compact'] .player .playing .container img {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
+html[data-layout='compact'] .player .playing .track-info {
+  margin-left: 0.5rem;
+}
+
+html[data-layout='compact'] .player .playing .track-info .name {
+  font-size: 0.875rem;
+}
+
+// 歌词页的两段式与左右分栏
+html[data-lyrics='split'] .lyrics-page {
+  display: flex;
+}
+
+html[data-lyrics='stacked'] .lyrics-page {
+  display: block;
+}
+
+@media (pointer: coarse) {
+  // 触摸设备没有悬停态，禁用按钮与链接的 hover 视觉反馈
+  button:hover,
+  .button-icon:hover,
+  .navigation-links a:hover,
+  .mobile-tab:hover {
+    background-color: transparent;
+    transform: none;
+  }
+
+  a:hover {
+    text-decoration: none;
+  }
+
+  .mobile-tab-bar .mobile-tab,
+  .context-menu .item,
+  .navigation-buttons button,
+  .player .button-icon,
+  .track-list button {
+    min-height: 2.75rem;
+  }
+
+  .mobile-tab-bar .mobile-tab {
+    min-width: 2.75rem;
+  }
+
+  .context-menu .item {
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

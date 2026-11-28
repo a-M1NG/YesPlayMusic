@@ -201,6 +201,11 @@ export default {
       dynamic: 'dinamik(Yüksek GPU kullanımı)',
       meshGradient: 'akışkan gradyan(Yüksek GPU kullanımı)',
     },
+    amllEnableWordLevel: 'Şarkı sözlerini kelime kelime göster',
+    apiBaseUrl: 'API sunucu adresi',
+    apiBaseUrlDescription:
+      'Örnek: http://192.168.1.10:3000. Boş bırakılırsa derleme sırasında tanımlanan adres kullanılır.',
+    apiBaseUrlReloadTip: 'API adresi kaydedildi. Verileri yeniden yükleyin.',
     amllEnableSpring: 'Şarkı sözleri için yay animasyonu kullan',
     amllEnableBlur: 'Etkin olmayan şarkı sözü satırlarını bulanıklaştır',
     amllEnableScale: 'Etkin olmayan şarkı sözü satırlarını ölçekle',
@@ -271,6 +276,19 @@ export default {
     cardiacMode: 'Cardiac Mode',
     copyLyric: 'Copy Lyric',
     copyLyricWithTranslation: 'Copy Lyric With Translation',
+  },
+  setup: {
+    title: 'API sunucusuna bağlan',
+    description:
+      'YesPlayMusic, NetEase API hizmetini çalıştıran bir bilgisayara ihtiyaç duyar. Bilgisayarın yerel ağ adresini girin. Telefon ile bilgisayar aynı Wi-Fi ağında olmalıdır.',
+    placeholder: 'http://192.168.1.10:3000',
+    connect: 'Kaydet ve devam et',
+    checking: 'Bağlantı denetleniyor…',
+    success: 'Bağlantı kuruldu',
+    failed:
+      'Bu adrese ulaşılamıyor. Adresi, bağlantı noktasını ve ağı denetleyin.',
+    enterAnyway: 'Yine de devam et, sonra ayarlardan değiştir',
+    help: 'Bilgisayarda proje dizininde bash scripts/dev-api.sh komutunu çalıştırın ve açık bırakın.',
   },
   toast: {
     savedToMyLikedSongs: 'Beğendiğim Müziklere Kaydet',

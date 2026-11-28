@@ -165,6 +165,9 @@ export default {
   position: relative;
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .fade-image-layer {
@@ -184,5 +187,12 @@ export default {
 
 .fade-image-layer.is-visible {
   opacity: 1;
+}
+
+// 减少动态效果时直接换图，不播放透明度过渡
+@media (prefers-reduced-motion: reduce) {
+  .fade-image-layer {
+    transition: none;
+  }
 }
 </style>

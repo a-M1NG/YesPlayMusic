@@ -208,6 +208,12 @@ export default {
       dynamic: 'Dynamic (High GPU usage)',
       meshGradient: 'Flowing gradient (High GPU usage)',
     },
+    amllEnableWordLevel: 'Word-by-word lyrics',
+    apiBaseUrl: 'API server address',
+    apiBaseUrlDescription:
+      'For example http://192.168.1.10:3000. Leave empty to use the address provided at build time.',
+    apiBaseUrlReloadTip:
+      'API address saved. Reload data for it to take effect.',
     amllEnableSpring: 'Use spring animation for lyrics',
     amllEnableBlur: 'Blur non-active lyric lines',
     amllEnableScale: 'Scale non-active lyric lines',
@@ -285,6 +291,18 @@ export default {
     cardiacMode: 'Cardiac Mode',
     copyLyric: 'Copy Lyric',
     copyLyricWithTranslation: 'Copy Lyric With Translation',
+  },
+  setup: {
+    title: 'Connect to the API server',
+    description:
+      'YesPlayMusic needs a computer running the NetEase API service. Enter the LAN address of that computer. The phone and the computer must be on the same Wi-Fi.',
+    placeholder: 'http://192.168.1.10:3000',
+    connect: 'Save and continue',
+    checking: 'Checking connection…',
+    success: 'Connected',
+    failed: 'Cannot reach this address. Check the address, port and network.',
+    enterAnyway: 'Continue anyway, change it in settings later',
+    help: 'Run bash scripts/dev-api.sh in the project directory on the computer and keep it running.',
   },
   toast: {
     savedToPlaylist: 'Saved to playlist',

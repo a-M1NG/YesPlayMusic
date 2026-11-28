@@ -105,6 +105,7 @@ export default {
     },
   },
   activated() {
+    console.log('[home] activated');
     this.loadData();
     this.$parent.$refs.scrollbar.restorePosition();
   },
@@ -113,11 +114,15 @@ export default {
       setTimeout(() => {
         if (!this.show) NProgress.start();
       }, 1000);
-      getRecommendPlayList(10, false).then(items => {
-        this.recommendPlaylist.items = items;
-        NProgress.done();
-        this.show = true;
-      });
+      getRecommendPlayList(10, false)
+        .then(items => {
+          this.recommendPlaylist.items = items;
+          NProgress.done();
+          this.show = true;
+        })
+        .catch(error => {
+          console.error('[home] recommend failed', error && error.message);
+        });
       newAlbums({
         area: this.settings.musicLanguage ?? 'ALL',
         limit: 10,
@@ -158,10 +163,10 @@ export default {
 
 <style lang="scss" scoped>
 .index-row {
-  margin-top: 54px;
+  margin-top: var(--section-space);
 }
 .index-row.first-row {
-  margin-top: 32px;
+  margin-top: calc(var(--section-space) * 0.6);
 }
 .playlists {
   display: flex;
@@ -177,14 +182,16 @@ export default {
 
 .title {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-end;
-  margin-bottom: 20px;
-  font-size: 28px;
+  gap: 0.5rem 1rem;
+  margin-bottom: clamp(0.75rem, 2vw, 1.25rem);
+  font-size: var(--font-section);
   font-weight: 700;
   color: var(--color-text);
   a {
-    font-size: 13px;
+    font-size: var(--font-body);
     font-weight: 600;
     opacity: 0.68;
   }
@@ -193,13 +200,13 @@ export default {
 footer {
   display: flex;
   justify-content: center;
-  margin-top: 48px;
+  margin-top: var(--section-space);
 }
 
 .for-you-row {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 24px;
-  margin-bottom: 78px;
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+  gap: clamp(1rem, 2.5vw, 1.5rem);
+  margin-bottom: var(--section-space);
 }
 </style>

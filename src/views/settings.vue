@@ -27,6 +27,25 @@
         </div>
       </div>
 
+      <div v-if="isNativePlatform" class="item">
+        <div class="left">
+          <div class="title">{{ $t('settings.apiBaseUrl') }}</div>
+          <div class="description">
+            {{ $t('settings.apiBaseUrlDescription') }}
+          </div>
+        </div>
+        <div class="right">
+          <input
+            v-model="apiBaseUrl"
+            class="text-input margin-right-0"
+            type="url"
+            inputmode="url"
+            placeholder="http://192.168.1.10:3000"
+            @change="showToast($t('settings.apiBaseUrlReloadTip'))"
+          />
+        </div>
+      </div>
+
       <div class="item">
         <div class="left">
           <div class="title"> {{ $t('settings.language') }} </div>
@@ -271,6 +290,22 @@
       </div>
       <div class="item">
         <div class="left">
+          <div class="title"> {{ $t('settings.amllEnableWordLevel') }} </div>
+        </div>
+        <div class="right">
+          <div class="toggle">
+            <input
+              id="amll-enable-word-level"
+              v-model="amllEnableWordLevel"
+              type="checkbox"
+              name="amll-enable-word-level"
+            />
+            <label for="amll-enable-word-level"></label>
+          </div>
+        </div>
+      </div>
+      <div class="item">
+        <div class="left">
           <div class="title"> {{ $t('settings.amllEnableSpring') }} </div>
         </div>
         <div class="right">
@@ -314,6 +349,25 @@
               name="amll-enable-scale"
             />
             <label for="amll-enable-scale"></label>
+          </div>
+        </div>
+      </div>
+      <div class="item">
+        <div class="left">
+          <div class="title">高画质高帧率</div>
+          <div class="description">
+            强制 60 帧，并开启歌词模糊、缩放与弹簧动画
+          </div>
+        </div>
+        <div class="right">
+          <div class="toggle">
+            <input
+              id="high-quality-mode"
+              v-model="highQualityMode"
+              type="checkbox"
+              name="high-quality-mode"
+            />
+            <label for="high-quality-mode"></label>
           </div>
         </div>
       </div>
@@ -965,6 +1019,7 @@ import {
   bytesToSize,
 } from '@/utils/common';
 import { countDBSize, clearDB } from '@/utils/db';
+import { isNativePlatform } from '@/utils/platform';
 import pkg from '../../package.json';
 
 const electron =
@@ -1000,6 +1055,21 @@ export default {
     ...mapState(['player', 'settings', 'data', 'lastfm']),
     isElectron() {
       return process.env.IS_ELECTRON;
+    },
+    isNativePlatform() {
+      return isNativePlatform;
+    },
+    // 原生壳的接口服务器地址，保存后写回 settings 并持久化到 localStorage
+    apiBaseUrl: {
+      get() {
+        return this.settings.apiBaseUrl || '';
+      },
+      set(value) {
+        this.$store.commit('updateSettings', {
+          key: 'apiBaseUrl',
+          value: value.trim(),
+        });
+      },
     },
     isMac() {
       return /macintosh|mac os x/i.test(navigator.userAgent);
@@ -1240,6 +1310,17 @@ export default {
         });
       },
     },
+    amllEnableWordLevel: {
+      get() {
+        return this.settings.amllEnableWordLevel;
+      },
+      set(value) {
+        this.$store.commit('updateSettings', {
+          key: 'amllEnableWordLevel',
+          value,
+        });
+      },
+    },
     amllEnableSpring: {
       get() {
         return this.settings.amllEnableSpring;
@@ -1334,6 +1415,17 @@ export default {
       },
       set(value) {
         this.$store.commit('updateSettings', { key: 'lowResourceMode', value });
+      },
+    },
+    highQualityMode: {
+      get() {
+        return Boolean(this.settings.highQualityMode);
+      },
+      set(value) {
+        this.$store.commit('updateSettings', {
+          key: 'highQualityMode',
+          value,
+        });
       },
     },
     enableOsdlyricsSupport: {
@@ -1758,31 +1850,34 @@ export default {
 }
 .container {
   margin-top: 24px;
-  width: 720px;
+  width: min(45rem, 100%);
+  min-width: 0;
 }
 h2 {
-  margin-top: 48px;
-  font-size: 36px;
+  margin-top: var(--section-space);
+  font-size: var(--font-display);
   color: var(--color-text);
 }
 
 h3 {
-  margin-top: 48px;
+  margin-top: var(--section-space);
   padding-bottom: 12px;
-  font-size: 26px;
+  font-size: var(--font-section);
   color: var(--color-text);
   border-bottom: 1px solid rgba(128, 128, 128, 0.18);
 }
 
 .user {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem 1rem;
   background: var(--color-secondary-bg);
   color: var(--color-text);
   padding: 16px 20px;
   border-radius: 16px;
-  margin-bottom: 48px;
+  margin-bottom: clamp(1.5rem, 4vw, 3rem);
   img.avatar {
     border-radius: 50%;
     height: 64px;
@@ -1794,9 +1889,13 @@ h3 {
   }
   .left {
     display: flex;
+    flex: 1 1 14rem;
     align-items: center;
+    min-width: 0;
     .info {
       margin-left: 24px;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .nickname {
       font-size: 20px;
@@ -1815,6 +1914,7 @@ h3 {
     }
   }
   .right {
+    flex: 0 0 auto;
     .svg-icon {
       height: 18px;
       width: 18px;
@@ -1850,28 +1950,60 @@ h3 {
 }
 
 .item {
-  margin: 24px 0;
+  margin: clamp(1rem, 2.5vw, 1.5rem) 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem clamp(0.75rem, 2vw, 2rem);
   color: var(--color-text);
 
+  .left {
+    flex: 1 1 14rem;
+    min-width: 0;
+  }
+
+  .right {
+    display: flex;
+    flex: 1 1 12rem;
+    min-width: 0;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.75rem;
+
+    select {
+      width: 100%;
+      max-width: 100%;
+    }
+
+    input.text-input {
+      flex: 1 1 10rem;
+      min-width: 0;
+      margin-right: 0;
+      box-sizing: border-box;
+    }
+  }
+
   .title {
-    font-size: 16px;
+    font-size: 1rem;
     font-weight: 500;
     opacity: 0.78;
+    overflow-wrap: anywhere;
   }
 
   .description {
-    font-size: 14px;
+    font-size: 0.875rem;
     margin-top: 0.5em;
     opacity: 0.7;
+    overflow-wrap: anywhere;
   }
 }
 
 select {
   min-width: 192px;
   max-width: 600px;
+  min-height: 2.75rem;
+  box-sizing: border-box;
   font-weight: 600;
   border: none;
   padding: 8px 12px 8px 12px;
@@ -1890,6 +2022,8 @@ button {
   color: var(--color-text);
   background: var(--color-secondary-bg);
   padding: 8px 12px 8px 12px;
+  min-height: 2.75rem;
+  box-sizing: border-box;
   font-weight: 600;
   border-radius: 8px;
   transition: 0.2s;
@@ -1909,6 +2043,8 @@ input.text-input {
   border: none;
   margin-right: 22px;
   padding: 8px 12px 8px 12px;
+  min-height: 2.75rem;
+  box-sizing: border-box;
   border-radius: 8px;
   color: var(--color-text);
   font-weight: 600;
@@ -1925,7 +2061,15 @@ input[type='number'] {
 #proxy-form,
 #real-ip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 0.75rem;
+  input.text-input {
+    flex: 1 1 10rem;
+    min-width: 0;
+    margin-right: 0;
+    box-sizing: border-box;
+  }
 }
 #proxy-form.disabled,
 #real-ip.disabled {
@@ -2029,8 +2173,8 @@ input[type='number'] {
   user-select: none;
   -webkit-transition: 0.4s ease;
   transition: 0.4s ease;
-  height: 32px;
-  width: 52px;
+  height: 2.75rem;
+  width: 4.5rem;
   background: var(--color-secondary-bg);
   border-radius: 8px;
 }
@@ -2040,8 +2184,8 @@ input[type='number'] {
   display: block;
   -webkit-transition: 0.2s cubic-bezier(0.24, 0, 0.5, 1);
   transition: 0.2s cubic-bezier(0.24, 0, 0.5, 1);
-  height: 32px;
-  width: 52px;
+  height: 2.75rem;
+  width: 4.5rem;
   top: 0;
   left: 0;
   border-radius: 8px;
@@ -2055,10 +2199,10 @@ input[type='number'] {
   -webkit-transition: 0.35s cubic-bezier(0.54, 1.6, 0.5, 1);
   transition: 0.35s cubic-bezier(0.54, 1.6, 0.5, 1);
   background: #fff;
-  height: 20px;
-  width: 20px;
-  top: 6px;
-  left: 6px;
+  height: 1.25rem;
+  width: 1.25rem;
+  top: 0.75rem;
+  left: 0.75rem;
   border-radius: 6px;
 }
 .toggle input:checked + label:before {
@@ -2067,6 +2211,6 @@ input[type='number'] {
   transition: width 0.2s cubic-bezier(0, 0, 0, 0.1);
 }
 .toggle input:checked + label:after {
-  left: 26px;
+  left: 2.5rem;
 }
 </style>

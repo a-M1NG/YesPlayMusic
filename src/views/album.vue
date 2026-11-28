@@ -1,6 +1,6 @@
 <template>
   <div v-show="show" class="album-page">
-    <div class="playlist-info">
+    <div class="playlist-info" data-layout-block="page-header">
       <Cover
         :id="album.id"
         :image-url="album.picUrl | resizeImage(1024)"
@@ -43,7 +43,7 @@
         <div class="description" @click="toggleFullDescription">
           {{ album.description }}
         </div>
-        <div class="buttons" style="margin-top: 32px">
+        <div class="buttons">
           <ButtonTwoTone
             icon-class="play"
             @click.native="playAlbumByID(album.id)"
@@ -335,27 +335,39 @@ export default {
 }
 .playlist-info {
   display: flex;
-  width: 78vw;
-  margin-bottom: 72px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: clamp(1rem, 3vw, 3.5rem);
+  margin-bottom: var(--section-space);
+  > .cover {
+    flex: 0 1 var(--cover-size);
+    width: var(--cover-size);
+    max-width: 100%;
+    min-width: 0;
+  }
   .info {
     display: flex;
     flex-direction: column;
     justify-content: center;
-    flex: 1;
-    margin-left: 56px;
+    flex: 1 1 18rem;
+    min-width: 0;
     color: var(--color-text);
     .title {
-      font-size: 56px;
+      font-size: var(--font-display);
       font-weight: 700;
+      line-height: 1.15;
+      overflow-wrap: anywhere;
     }
     .subtitle {
-      font-size: 22px;
+      font-size: var(--font-section);
       font-weight: 600;
+      overflow-wrap: anywhere;
     }
     .artist {
-      font-size: 18px;
+      font-size: clamp(0.9375rem, 0.9rem + 0.3vw, 1.125rem);
       opacity: 0.88;
-      margin-top: 24px;
+      margin-top: clamp(0.75rem, 2vw, 1.5rem);
+      overflow-wrap: anywhere;
       a {
         font-weight: 600;
       }
@@ -367,9 +379,9 @@ export default {
     }
     .description {
       user-select: none;
-      font-size: 14px;
+      font-size: 0.875rem;
       opacity: 0.68;
-      margin-top: 24px;
+      margin-top: clamp(0.75rem, 2vw, 1.5rem);
       display: -webkit-box;
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 3;
@@ -382,10 +394,12 @@ export default {
       }
     }
     .buttons {
-      margin-top: 32px;
+      margin-top: clamp(1rem, 2.5vw, 2rem);
       display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
       button {
-        margin-right: 16px;
+        margin-right: 0;
       }
     }
   }

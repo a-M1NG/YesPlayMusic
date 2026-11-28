@@ -1,3 +1,12 @@
+// 响应式变量与 data-layout / data-lyrics 结构规则只在全局层引入一次
+@import './responsive.scss';
+
+@font-face {
+  font-family: 'PingFang SC';
+  font-weight: normal;
+  font-display: swap;
+  src: url('~@/assets/fonts/PingFangSC-Regular.woff2') format('woff2');
+}
 @font-face {
   font-family: 'Barlow';
   font-weight: normal;
@@ -64,24 +73,38 @@
 
 #app,
 input {
-  font-family: 'Barlow', ui-sans-serif, system-ui, -apple-system,
+  font-family: 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans CJK SC',
+    'Source Han Sans SC', 'Barlow', ui-sans-serif, system-ui, -apple-system,
     BlinkMacSystemFont, Helvetica Neue, PingFang SC, Microsoft YaHei,
-    Source Han Sans SC, Noto Sans CJK SC, WenQuanYi Micro Hei, sans-serif,
-    microsoft uighur;
+    WenQuanYi Micro Hei, sans-serif, microsoft uighur;
 }
+html,
+body {
+  height: var(--app-height, 100%);
+  margin: 0;
+}
+
 body {
   background-color: var(--color-body-bg);
 }
 
 html {
   overflow-y: var(--html-overflow-y);
-  min-width: 768px;
   overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
 }
 
 select,
 button {
   font-family: inherit;
+}
+
+input,
+select,
+textarea,
+button {
+  box-sizing: border-box;
 }
 button {
   background: none;

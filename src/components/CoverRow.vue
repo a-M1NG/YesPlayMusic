@@ -1,5 +1,12 @@
 <template>
-  <div class="cover-row" :style="rowStyles">
+  <div
+    ref="row"
+    class="cover-row"
+    data-layout-block="cover-row"
+    :data-columns="columns"
+    :data-max-columns="columnNumber"
+    :style="rowStyles"
+  >
     <div
       v-for="item in items"
       :key="item.id"
@@ -40,6 +47,11 @@
 <script>
 import Cover from '@/components/Cover.vue';
 import ExplicitSymbol from '@/components/ExplicitSymbol.vue';
+import viewport from '@/mixins/viewport';
+import { countColumns, observeSize } from '@/utils/layout';
+
+// 封面在网格里的最小宽度，与 responsive.scss 的 --cover-min 保持一致
+const COVER_MIN_REM = 8.25;
 
 export default {
   name: 'CoverRow',
@@ -47,6 +59,7 @@ export default {
     Cover,
     ExplicitSymbol,
   },
+  mixins: [viewport],
   props: {
     items: { type: Array, required: true },
     type: { type: String, required: true },
@@ -57,15 +70,58 @@ export default {
     gap: { type: String, default: '44px 24px' },
     playButtonSize: { type: Number, default: 22 },
   },
+  data() {
+    return {
+      containerWidth: 0,
+    };
+  },
   computed: {
+    // gap 可能是 "44px 24px" 这样的两值写法，第二个值才是列间距
+    gapParts() {
+      const parts = String(this.gap).trim().split(/\s+/).filter(Boolean);
+      return [parts[0] || '0px', parts[1] || parts[0] || '0px'];
+    },
+    horizontalGap() {
+      return this.gapValueToPx(this.gapParts[1]);
+    },
+    minItemWidth() {
+      return COVER_MIN_REM * this.rootFontSize;
+    },
+    columns() {
+      // 首帧宽度未知时先按窄屏两列渲染，挂载后的测量会立即纠正
+      if (!this.containerWidth) {
+        return Math.max(1, Math.min(this.columnNumber, 2));
+      }
+      return countColumns(
+        this.containerWidth,
+        this.minItemWidth,
+        this.columnNumber,
+        this.horizontalGap
+      );
+    },
     rowStyles() {
       return {
-        'grid-template-columns': `repeat(${this.columnNumber}, 1fr)`,
-        gap: this.gap,
+        gridTemplateColumns: `repeat(${this.columns}, minmax(0, 1fr))`,
+        gap: `${this.gapParts[0]} ${this.gapParts[1]}`,
       };
     },
   },
+  mounted() {
+    this.unwatchSize = observeSize(this.$refs.row, ({ width }) => {
+      this.containerWidth = width;
+    });
+  },
+  beforeDestroy() {
+    if (this.unwatchSize) this.unwatchSize();
+  },
   methods: {
+    gapValueToPx(value) {
+      const match = /^(-?\d*\.?\d+)(px|rem|em)?$/.exec(String(value).trim());
+      if (!match) return 0;
+      const amount = parseFloat(match[1]);
+      const unit = match[2] || 'px';
+      return unit === 'px' ? amount : amount * this.rootFontSize;
+    },
     getSubText(item) {
       if (this.subText === 'copywriter') return item.copywriter;
       if (this.subText === 'description') return item.description;
@@ -120,16 +176,20 @@ export default {
 <style lang="scss" scoped>
 .cover-row {
   display: grid;
+  width: 100%;
+  min-width: 0;
+  align-items: start;
 }
 
 .item {
+  min-width: 0;
   color: var(--color-text);
   .text {
     margin-top: 8px;
     .title {
-      font-size: 16px;
+      font-size: clamp(0.8125rem, 0.75rem + 0.3vw, 1rem);
       font-weight: 600;
-      line-height: 20px;
+      line-height: 1.35;
       display: -webkit-box;
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 2;
@@ -137,9 +197,9 @@ export default {
       word-break: break-all;
     }
     .info {
-      font-size: 12px;
+      font-size: clamp(0.6875rem, 0.65rem + 0.2vw, 0.75rem);
       opacity: 0.68;
-      line-height: 18px;
+      line-height: 1.4;
       display: -webkit-box;
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 2;
@@ -158,12 +218,6 @@ export default {
   }
   .title {
     margin-top: 4px;
-  }
-}
-
-@media (max-width: 834px) {
-  .item .text .title {
-    font-size: 14px;
   }
 }
 
@@ -191,7 +245,7 @@ export default {
   font-weight: 600;
   opacity: 0.58;
   color: var(--color-text);
-  font-size: 12px;
+  font-size: clamp(0.6875rem, 0.65rem + 0.2vw, 0.75rem);
   .svg-icon {
     margin-right: 3px;
     height: 8px;

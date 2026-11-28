@@ -4,7 +4,7 @@
     :show="show"
     :close="close"
     title="新建歌单"
-    width="25vw"
+    width="min(25rem, 100%)"
   >
     <template slot="default">
       <input
@@ -120,7 +120,7 @@ export default {
       margin-bottom: 12px;
     }
     input[type='text'] {
-      width: calc(100% - 24px);
+      width: 100%;
       flex: 1;
       background: var(--color-secondary-bg-for-transparent);
       font-size: 16px;

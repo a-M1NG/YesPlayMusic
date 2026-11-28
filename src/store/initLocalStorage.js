@@ -14,8 +14,11 @@ let localStorage = {
     appearance: 'auto',
     themeColor: 'default',
     musicQuality: 320000,
+    apiBaseUrl: '',
     lyricFontSize: 28,
     lowResourceMode: false,
+    // 高画质高帧率：强制 60 帧并打开歌词模糊、缩放与弹簧动画
+    highQualityMode: false,
     outputDevice: 'default',
     showPlaylistsByAppleMusic: true,
     enableUnblockNeteaseMusic: true,
@@ -25,6 +28,7 @@ let localStorage = {
     nyancatStyle: false,
     showLyricsTranslation: true,
     lyricsBackground: true,
+    amllEnableWordLevel: true,
     amllEnableSpring: true,
     amllEnableBlur: true,
     amllEnableScale: true,
@@ -55,6 +59,7 @@ let localStorage = {
     likedSongPlaylistID: 0,
     lastRefreshCookieDate: 0,
     loginMode: null,
+    libraryPlaylistFilter: 'all',
   },
 };
 

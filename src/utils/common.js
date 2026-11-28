@@ -202,6 +202,8 @@ export function changeAppearance(appearance) {
   document
     .querySelector('meta[name="theme-color"]')
     .setAttribute('content', appearance === 'dark' ? '#222' : '#fff');
+  // 原生壳据此更新状态栏颜色
+  window.dispatchEvent(new CustomEvent('themechange', { detail: appearance }));
 }
 
 export function splitSoundtrackAlbumTitle(title) {

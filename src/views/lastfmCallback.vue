@@ -51,15 +51,21 @@ export default {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  height: calc(100vh - 192px);
+  box-sizing: border-box;
+  min-height: calc(
+    var(--app-height, 100vh) - var(--nav-height) - var(--player-height)
+  );
+  padding: 1rem;
 }
 .section-1 {
   margin-bottom: 16px;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
   img {
     height: 64px;
-    margin: 20px;
+    margin: clamp(0.5rem, 2vw, 1.25rem);
   }
   .svg-icon {
     height: 24px;
@@ -69,8 +75,9 @@ export default {
 }
 
 .message {
-  font-size: 1.4rem;
+  font-size: clamp(1.0625rem, 1rem + 1vw, 1.4rem);
   font-weight: 500;
+  text-align: center;
   color: var(--color-text);
 }
 
@@ -86,6 +93,8 @@ button {
   margin-top: 24px;
   transition: 0.2s;
   padding: 8px 16px;
+  min-height: 2.75rem;
+  box-sizing: border-box;
   &:hover {
     transform: scale(1.06);
   }

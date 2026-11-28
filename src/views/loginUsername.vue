@@ -113,9 +113,10 @@ export default {
 }
 
 .title {
-  font-size: 42px;
+  font-size: var(--font-display);
   font-weight: 700;
-  margin-bottom: 48px;
+  margin-bottom: clamp(1.5rem, 4vw, 3rem);
+  overflow-wrap: anywhere;
 }
 
 .sestion {
@@ -134,8 +135,15 @@ export default {
     align-items: center;
     height: 48px;
     border-radius: 11px;
-    width: 326px;
+    width: min(20.375rem, 100%);
+    max-width: 100%;
+    box-sizing: border-box;
     background: var(--color-primary-bg);
+  }
+
+  .input {
+    flex: 1;
+    min-width: 0;
   }
 
   .svg-icon {
@@ -153,7 +161,8 @@ export default {
     font-size: 22px;
     border: none;
     background: transparent;
-    width: 115%;
+    width: 100%;
+    min-width: 0;
     font-weight: 600;
     margin-top: -1px;
     color: var(--color-primary);
@@ -178,7 +187,9 @@ export default {
   align-items: center;
   padding: 12px 12px 12px 16px;
   border-radius: 8px;
-  width: 256px;
+  width: min(16rem, 100%);
+  max-width: 100%;
+  box-sizing: border-box;
   transition: 0.2s;
   user-select: none;
   .head {

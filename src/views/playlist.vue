@@ -3,6 +3,7 @@
     <div
       v-if="specialPlaylistInfo === undefined && !isLikeSongsPage"
       class="playlist-info"
+      data-layout-block="page-header"
     >
       <Cover
         :id="playlist.id"
@@ -10,7 +11,6 @@
         :show-play-button="true"
         :always-show-shadow="true"
         :click-cover-to-play="true"
-        :fixed-size="288"
         type="playlist"
         :cover-hover="false"
         :play-button-size="18"
@@ -91,7 +91,11 @@
         </div>
       </div>
     </div>
-    <div v-if="specialPlaylistInfo !== undefined" class="special-playlist">
+    <div
+      v-if="specialPlaylistInfo !== undefined"
+      class="special-playlist"
+      data-layout-block="page-header"
+    >
       <div
         class="title"
         :class="specialPlaylistInfo.gradient"
@@ -137,7 +141,11 @@
       </div>
     </div>
 
-    <div v-if="isLikeSongsPage" class="user-info">
+    <div
+      v-if="isLikeSongsPage"
+      class="user-info"
+      data-layout-block="page-header"
+    >
       <h1>
         <img
           class="avatar"
@@ -547,50 +555,63 @@ export default {
 
 <style lang="scss" scoped>
 .playlist {
-  margin-top: 32px;
+  margin-top: var(--section-space);
 }
 .playlist-info {
   display: flex;
-  margin-bottom: 72px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: clamp(1rem, 3vw, 3.5rem);
+  margin-bottom: calc(var(--section-space) + 1rem);
   position: relative;
+
+  > .cover {
+    flex: 0 0 auto;
+    width: var(--cover-size);
+    max-width: 100%;
+  }
+
   .info {
     display: flex;
     flex-direction: column;
     justify-content: center;
-    flex: 1;
-    margin-left: 56px;
+    flex: 1 1 20rem;
+    min-width: 0;
+    margin-left: 0;
     .title {
-      font-size: 36px;
+      font-size: calc(var(--font-section) * 1.3);
       font-weight: 700;
       color: var(--color-text);
+      overflow-wrap: anywhere;
 
       .lock-icon {
         opacity: 0.28;
         color: var(--color-text);
-        margin-right: 8px;
+        margin-right: 0.5rem;
         .svg-icon {
-          height: 26px;
-          width: 26px;
+          height: 1.2em;
+          width: 1.2em;
         }
       }
     }
     .artist {
-      font-size: 18px;
+      font-size: var(--font-body);
       opacity: 0.88;
       color: var(--color-text);
-      margin-top: 24px;
+      margin-top: clamp(0.75rem, 2vw, 1.5rem);
+      overflow-wrap: anywhere;
     }
     .date-and-count {
-      font-size: 14px;
+      font-size: var(--font-body);
       opacity: 0.68;
       color: var(--color-text);
-      margin-top: 2px;
+      margin-top: 0.125rem;
     }
     .description {
-      font-size: 14px;
+      font-size: var(--font-body);
       opacity: 0.68;
       color: var(--color-text);
-      margin-top: 24px;
+      margin-top: clamp(0.75rem, 2vw, 1.5rem);
       display: -webkit-box;
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 3;
@@ -602,18 +623,20 @@ export default {
       }
     }
     .buttons {
-      margin-top: 32px;
+      margin-top: clamp(1rem, 2.5vw, 2rem);
       display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
       button {
-        margin-right: 16px;
+        margin-right: 0;
       }
     }
   }
 }
 
 .special-playlist {
-  margin-top: 192px;
-  margin-bottom: 128px;
+  margin-top: calc(var(--section-space) * 1.5);
+  margin-bottom: var(--section-space);
   border-radius: 1.25em;
   text-align: center;
 
@@ -638,12 +661,13 @@ export default {
   }
 
   .title {
-    font-size: 84px;
+    font-size: var(--font-display);
     line-height: 1.05;
     font-weight: 700;
     text-transform: uppercase;
+    overflow-wrap: anywhere;
 
-    letter-spacing: 4px;
+    letter-spacing: clamp(1px, 0.3vw, 4px);
     animation-duration: 0.8s;
     animation-name: letterSpacing4;
     -webkit-text-fill-color: transparent;
@@ -655,26 +679,28 @@ export default {
     // );
 
     img {
-      height: 78px;
+      height: 0.93em;
       border-radius: 0.125em;
-      margin-right: 24px;
+      margin-right: 0.3em;
     }
   }
   .subtitle {
-    font-size: 18px;
+    font-size: var(--font-body);
     letter-spacing: 1px;
-    margin: 28px 0 54px 0;
+    margin: clamp(1rem, 2.5vw, 1.75rem) 0 clamp(1.5rem, 3vw, 3.5rem) 0;
     animation-duration: 0.8s;
     animation-name: letterSpacing1;
     text-transform: uppercase;
     color: var(--color-text);
   }
   .buttons {
-    margin-top: 32px;
+    margin-top: clamp(1rem, 2.5vw, 2rem);
     display: flex;
+    flex-wrap: wrap;
     justify-content: center;
+    gap: 0.75rem;
     button {
-      margin-right: 16px;
+      margin-right: 0;
     }
   }
 }
@@ -800,13 +826,17 @@ export default {
 
 .user-info {
   h1 {
-    font-size: 42px;
+    font-size: var(--font-display);
     position: relative;
     color: var(--color-text);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    overflow-wrap: anywhere;
     .avatar {
-      height: 44px;
-      margin-right: 12px;
-      vertical-align: -7px;
+      height: clamp(2rem, 1.6rem + 1.4vw, 2.75rem);
+      margin-right: 0;
       border-radius: 50%;
       border: rgba(0, 0, 0, 0.2);
     }
@@ -816,18 +846,19 @@ export default {
 .search-box {
   display: flex;
   position: absolute;
-  right: 20px;
-  bottom: -55px;
+  right: 0;
+  bottom: -3.5rem;
   justify-content: flex-end;
   -webkit-app-region: no-drag;
 
   .container {
     display: flex;
     align-items: center;
-    height: 32px;
+    height: 2rem;
     background: var(--color-secondary-bg-for-transparent);
-    border-radius: 8px;
-    width: 200px;
+    border-radius: var(--radius-md);
+    width: 12.5rem;
+    max-width: 100%;
   }
 
   .svg-icon {
@@ -842,7 +873,7 @@ export default {
   }
 
   input {
-    font-size: 16px;
+    font-size: var(--font-body);
     border: none;
     background: transparent;
     width: 96%;
@@ -859,6 +890,14 @@ export default {
       color: var(--color-primary);
     }
   }
+}
+
+// 紧凑布局里搜索框进入头部流，绝对定位会压住下方列表
+[data-layout='compact'] .search-box {
+  position: static;
+  width: 100%;
+  margin-left: auto;
+  justify-content: flex-end;
 }
 
 [data-theme='dark'] {
@@ -874,10 +913,8 @@ export default {
 
 .search-box-likepage {
   display: flex;
-  position: absolute;
-  right: 12vw;
-  top: 95px;
   justify-content: flex-end;
+  margin-top: clamp(0.5rem, 1.5vw, 1rem);
   -webkit-app-region: no-drag;
 
   .input {
@@ -887,9 +924,9 @@ export default {
   .container {
     display: flex;
     align-items: center;
-    height: 32px;
+    height: 2rem;
     background: var(--color-secondary-bg-for-transparent);
-    border-radius: 8px;
+    border-radius: var(--radius-md);
   }
 
   .svg-icon {
@@ -904,7 +941,7 @@ export default {
   }
 
   input {
-    font-size: 16px;
+    font-size: var(--font-body);
     border: none;
     background: transparent;
     width: 96%;
@@ -934,15 +971,9 @@ export default {
   }
 }
 
-@media (max-width: 1336px) {
-  .search-box-likepage {
-    right: 8vw;
-  }
-}
-
 .load-more {
   display: flex;
   justify-content: center;
-  margin-top: 32px;
+  margin-top: var(--section-space);
 }
 </style>

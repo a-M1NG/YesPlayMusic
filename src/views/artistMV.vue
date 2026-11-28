@@ -1,6 +1,6 @@
 <template>
   <div v-show="show">
-    <h1>
+    <h1 data-layout-block="page-header">
       <img
         class="avatar"
         :src="artist.img1v1Url | resizeImage(1024)"
@@ -83,18 +83,23 @@ export default {
 
 <style lang="scss" scoped>
 h1 {
-  font-size: 42px;
+  font-size: var(--font-display);
+  line-height: 1.25;
   color: var(--color-text);
+  overflow-wrap: anywhere;
   .avatar {
-    height: 44px;
-    margin-right: 12px;
-    vertical-align: -7px;
+    height: 2.75rem;
+    width: 2.75rem;
+    margin-right: 0.75rem;
+    vertical-align: -0.35em;
     border-radius: 50%;
     border: rgba(0, 0, 0, 0.2);
+    object-fit: cover;
   }
 }
 .load-more {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
 }
 </style>

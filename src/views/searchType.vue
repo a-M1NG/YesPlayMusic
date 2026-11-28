@@ -139,9 +139,11 @@ export default {
 
 <style lang="scss" scoped>
 h1 {
-  margin-top: 32px;
-  margin-bottom: 28px;
+  margin-top: clamp(1rem, 2.5vw, 2rem);
+  margin-bottom: clamp(1rem, 2.5vw, 1.75rem);
   color: var(--color-text);
+  font-size: var(--font-display);
+  overflow-wrap: anywhere;
   span {
     opacity: 0.58;
   }
@@ -149,7 +151,7 @@ h1 {
 .load-more {
   display: flex;
   justify-content: center;
-  margin-top: 32px;
+  margin-top: var(--section-space);
 }
 
 .button.more {

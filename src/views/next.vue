@@ -115,22 +115,29 @@ export default {
 
 <style lang="scss" scoped>
 h1 {
-  margin-top: 36px;
-  margin-bottom: 18px;
+  margin-top: var(--section-space);
+  margin-bottom: clamp(0.75rem, 2vw, 1.125rem);
   cursor: default;
   color: var(--color-text);
+  font-size: var(--font-section);
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
+  gap: 0.5rem 1rem;
   button {
     color: var(--color-text);
-    border-radius: 8px;
-    padding: 0 14px;
+    border-radius: var(--radius-md);
+    padding: 0 clamp(0.5rem, 1.5vw, 0.875rem);
+    min-height: var(--control-size);
     display: flex;
     justify-content: center;
     align-items: center;
     transition: 0.2s;
     opacity: 0.68;
     font-weight: 500;
+    font-size: var(--font-body);
+    white-space: nowrap;
     &:hover {
       opacity: 1;
       background: var(--color-secondary-bg);

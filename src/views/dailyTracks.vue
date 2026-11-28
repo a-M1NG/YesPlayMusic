@@ -1,6 +1,6 @@
 <template>
   <div v-show="show">
-    <div class="special-playlist">
+    <div class="special-playlist" data-layout-block="page-header">
       <div class="title gradient"> 每日歌曲推荐 </div>
       <div class="subtitle">根据你的音乐口味生成 · 每天6:00更新</div>
       <div class="buttons">
@@ -80,8 +80,8 @@ export default {
 
 <style lang="scss" scoped>
 .special-playlist {
-  margin-top: 192px;
-  margin-bottom: 128px;
+  margin-top: calc(var(--section-space) * 1.5);
+  margin-bottom: var(--section-space);
   border-radius: 1.25em;
   text-align: center;
 
@@ -106,12 +106,13 @@ export default {
   }
 
   .title {
-    font-size: 84px;
+    font-size: var(--font-display);
     line-height: 1.05;
     font-weight: 700;
     text-transform: uppercase;
+    overflow-wrap: anywhere;
 
-    letter-spacing: 4px;
+    letter-spacing: clamp(1px, 0.3vw, 4px);
     animation-duration: 0.8s;
     animation-name: letterSpacing4;
     -webkit-text-fill-color: transparent;
@@ -123,26 +124,28 @@ export default {
     // );
 
     img {
-      height: 78px;
+      height: 0.93em;
       border-radius: 0.125em;
-      margin-right: 24px;
+      margin-right: 0.3em;
     }
   }
   .subtitle {
-    font-size: 18px;
+    font-size: var(--font-body);
     letter-spacing: 1px;
-    margin: 28px 0 54px 0;
+    margin: clamp(1rem, 2.5vw, 1.75rem) 0 clamp(1.5rem, 3vw, 3.5rem) 0;
     animation-duration: 0.8s;
     animation-name: letterSpacing1;
     text-transform: uppercase;
     color: var(--color-text);
   }
   .buttons {
-    margin-top: 32px;
+    margin-top: clamp(1rem, 2.5vw, 2rem);
     display: flex;
+    flex-wrap: wrap;
     justify-content: center;
+    gap: 0.75rem;
     button {
-      margin-right: 16px;
+      margin-right: 0;
     }
   }
 }

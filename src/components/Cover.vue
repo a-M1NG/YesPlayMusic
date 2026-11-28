@@ -52,8 +52,8 @@ export default {
     imageStyles() {
       let styles = {};
       if (this.fixedSize !== 0) {
-        styles.width = this.fixedSize + 'px';
-        styles.height = this.fixedSize + 'px';
+        // 固定尺寸只作为上限，容器更窄时跟随容器收缩，纵横比由 aspect-ratio 保持
+        styles.width = `min(${this.fixedSize}px, 100%)`;
       }
       if (this.type === 'artist') styles.borderRadius = '50%';
       return styles;
@@ -91,16 +91,20 @@ export default {
 <style lang="scss" scoped>
 .cover {
   position: relative;
+  min-width: 0;
   transition: transform 0.3s;
 }
 .cover-container {
   position: relative;
+  min-width: 0;
 }
 img {
-  border-radius: 0.75em;
+  display: block;
+  border-radius: var(--radius-md);
   width: 100%;
   user-select: none;
   aspect-ratio: 1 / 1;
+  object-fit: cover;
   border: 1px solid rgba(0, 0, 0, 0.04);
 }
 
@@ -157,7 +161,7 @@ img {
   transform: scale(0.92, 0.96);
   z-index: -1;
   background-size: cover;
-  border-radius: 0.75em;
+  border-radius: var(--radius-md);
   aspect-ratio: 1 / 1;
 }
 

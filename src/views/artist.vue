@@ -1,6 +1,6 @@
 <template>
   <div v-show="show" class="artist-page">
-    <div class="artist-info">
+    <div class="artist-info" data-layout-block="page-header">
       <div class="head">
         <img :src="artist.img1v1Url | resizeImage(1024)" loading="lazy" />
       </div>
@@ -376,36 +376,55 @@ export default {
 
 .artist-info {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  margin-bottom: 26px;
+  gap: clamp(1rem, 3vw, 3.5rem);
+  margin-bottom: clamp(1.5rem, 3vw, 2.5rem);
   color: var(--color-text);
+  .head {
+    flex: 0 0 auto;
+    width: min(var(--cover-size), 15.5rem);
+    max-width: 100%;
+    min-width: 0;
+  }
   img {
-    height: 248px;
-    width: 248px;
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
+    object-fit: cover;
     border-radius: 50%;
-    margin-right: 56px;
+    margin-right: 0;
     box-shadow: rgba(0, 0, 0, 0.2) 0px 12px 16px -8px;
   }
+  > div:last-child {
+    flex: 1 1 16rem;
+    min-width: 0;
+  }
   .name {
-    font-size: 56px;
+    font-size: var(--font-display);
     font-weight: 700;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
   }
 
   .artist {
-    font-size: 18px;
+    font-size: clamp(0.9375rem, 0.9rem + 0.3vw, 1.125rem);
     opacity: 0.88;
-    margin-top: 24px;
+    margin-top: clamp(0.75rem, 2vw, 1.5rem);
   }
 
   .statistics {
-    font-size: 14px;
+    font-size: 0.875rem;
     opacity: 0.68;
     margin-top: 2px;
   }
 
   .buttons {
-    margin-top: 26px;
+    margin-top: clamp(1rem, 2vw, 1.625rem);
     display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
     .shuffle {
       padding: 8px 11px;
       .svg-icon {
@@ -434,11 +453,11 @@ export default {
 
 .section-title {
   font-weight: 600;
-  font-size: 22px;
+  font-size: var(--font-section);
   opacity: 0.88;
   color: var(--color-text);
   margin-bottom: 16px;
-  padding-top: 46px;
+  padding-top: clamp(2rem, 5vw, 3rem);
 
   display: flex;
   justify-content: space-between;
@@ -454,24 +473,34 @@ export default {
   color: var(--color-text);
   .release {
     display: flex;
+    flex-wrap: wrap;
+    gap: clamp(1rem, 2vw, 2rem);
   }
   .container {
     display: flex;
-    flex: 1;
+    flex: 1 1 16rem;
     align-items: center;
     border-radius: 12px;
+    min-width: 0;
+  }
+  .container > .cover {
+    flex: 0 0 auto;
+    width: min(var(--cover-size), 8rem);
+    max-width: 100%;
   }
   img {
-    height: 96px;
+    max-width: 100%;
     border-radius: 8px;
   }
   .info {
-    margin-left: 24px;
+    margin-left: clamp(0.75rem, 2vw, 1.5rem);
+    min-width: 0;
   }
   .name {
-    font-size: 18px;
+    font-size: clamp(1rem, 0.9rem + 0.4vw, 1.125rem);
     font-weight: 600;
     margin-bottom: 8px;
+    overflow-wrap: anywhere;
   }
   .date {
     font-size: 14px;
