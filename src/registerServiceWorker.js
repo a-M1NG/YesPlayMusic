@@ -1,8 +1,10 @@
 /* eslint-disable no-console */
 
 import { register } from 'register-service-worker';
+import { isNativePlatform } from '@/utils/platform';
 
-if (!process.env.IS_ELECTRON) {
+// Service Worker 只服务于浏览器版本；Electron 与 Capacitor 原生壳都不注册
+if (!process.env.IS_ELECTRON && !isNativePlatform) {
   register(`${process.env.BASE_URL}service-worker.js`, {
     ready() {
       // console.log(

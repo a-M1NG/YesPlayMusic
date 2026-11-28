@@ -1,6 +1,7 @@
 import Vue from 'vue';
 import VueRouter from 'vue-router';
 import { isLooseLoggedIn, isAccountLoggedIn } from '@/utils/auth';
+import { isNativePlatform } from '@/utils/platform';
 
 Vue.use(VueRouter);
 const routes = [
@@ -135,7 +136,8 @@ const routes = [
 ];
 
 const router = new VueRouter({
-  mode: process.env.IS_ELECTRON ? 'hash' : 'history',
+  // Electron 与 Capacitor 原生壳都用 hash 模式，避免服务器与本地资源无法处理路径回退
+  mode: process.env.IS_ELECTRON || isNativePlatform ? 'hash' : 'history',
   routes,
 });
 

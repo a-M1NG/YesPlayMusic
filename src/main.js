@@ -14,8 +14,13 @@ import '@/utils/filters';
 import './registerServiceWorker';
 import { dailyTask } from '@/utils/common';
 import '@/assets/css/global.scss';
+import { initNativeShell } from '@/utils/nativeShell';
 import NProgress from 'nprogress';
 import '@/assets/css/nprogress.css';
+import { initPlatform } from '@/utils/platform';
+
+// 标记当前运行容器，供需要区分浏览器、Electron 与原生壳的脚本读取
+initPlatform();
 
 window.resetApp = () => {
   localStorage.clear();
@@ -51,3 +56,6 @@ new Vue({
   router,
   render: h => h(App),
 }).$mount('#app');
+
+// 原生壳的返回键与状态栏在挂载后注册，浏览器与 Electron 下为空实现
+initNativeShell({ router, store });

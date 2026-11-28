@@ -1,5 +1,6 @@
 import router from '@/router';
 import { doLogout, getCookie } from '@/utils/auth';
+import { isNativePlatform } from '@/utils/platform';
 import axios from 'axios';
 
 let baseURL = '';
@@ -14,6 +15,19 @@ if (process.env.IS_ELECTRON) {
   baseURL = process.env.VUE_APP_NETEASE_API_URL;
 }
 
+// 设置由 Vuex 插件持久化在 localStorage，首次启动时可能还没有写入
+const readSettings = () => JSON.parse(localStorage.getItem('settings') || '{}');
+
+// 内置接口服务的固定地址：随应用启动的 Node 服务监听在这个端口
+const EMBEDDED_API_BASE_URL = 'http://127.0.0.1:3000';
+
+// 原生壳优先使用内置服务，其次是设置页填写的地址，最后回落到构建时注入的地址
+const getNativeBaseURL = () => {
+  if (process.env.VUE_APP_EMBEDDED_API === '1') return EMBEDDED_API_BASE_URL;
+  const apiBaseUrl = (readSettings().apiBaseUrl || '').trim();
+  return apiBaseUrl.length ? apiBaseUrl : process.env.VUE_APP_NETEASE_API_URL;
+};
+
 const service = axios.create({
   baseURL,
   withCredentials: true,
@@ -21,10 +35,14 @@ const service = axios.create({
 });
 
 service.interceptors.request.use(function (config) {
+  // 每次请求都重新解析地址，设置页保存后无需重启应用即可生效
+  const effectiveBaseURL = isNativePlatform ? getNativeBaseURL() : baseURL;
+  config.baseURL = effectiveBaseURL;
+
   if (!config.params) config.params = {};
-  if (baseURL.length) {
+  if (effectiveBaseURL.length) {
     if (
-      baseURL[0] !== '/' &&
+      effectiveBaseURL[0] !== '/' &&
       !process.env.IS_ELECTRON &&
       getCookie('MUSIC_U') !== null
     ) {
@@ -39,17 +57,14 @@ service.interceptors.request.use(function (config) {
   }
 
   // Force real_ip
-  const enableRealIP = JSON.parse(
-    localStorage.getItem('settings')
-  ).enableRealIP;
-  const realIP = JSON.parse(localStorage.getItem('settings')).realIP;
+  const settings = readSettings();
   if (process.env.VUE_APP_REAL_IP) {
     config.params.realIP = process.env.VUE_APP_REAL_IP;
-  } else if (enableRealIP) {
-    config.params.realIP = realIP;
+  } else if (settings.enableRealIP) {
+    config.params.realIP = settings.realIP;
   }
 
-  const proxy = JSON.parse(localStorage.getItem('settings')).proxyConfig;
+  const proxy = settings.proxyConfig;
   if (['HTTP', 'HTTPS'].includes(proxy.protocol)) {
     config.params.proxy = `${proxy.protocol}://${proxy.server}:${proxy.port}`;
   }
@@ -57,12 +72,26 @@ service.interceptors.request.use(function (config) {
   return config;
 });
 
+// 内置接口服务启动需要几秒，首屏请求比服务就绪早时自动重试
+const RETRY_COUNT = 7;
+const RETRY_DELAY_MS = 800;
+
 service.interceptors.response.use(
   response => {
     const res = response.data;
     return res;
   },
   async error => {
+    const config = error.config;
+    if (config && isNativePlatform && !error.response) {
+      config.__retryCount = config.__retryCount || 0;
+      if (config.__retryCount < RETRY_COUNT) {
+        config.__retryCount += 1;
+        await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
+        return service(config);
+      }
+    }
+
     /** @type {import('axios').AxiosResponse | null} */
     let response;
     let data;
@@ -93,6 +122,8 @@ service.interceptors.response.use(
         router.push({ name: 'login' });
       }
     }
+
+    return Promise.reject(error);
   }
 );
 
