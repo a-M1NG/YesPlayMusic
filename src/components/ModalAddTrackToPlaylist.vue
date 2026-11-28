@@ -5,7 +5,7 @@
     :close="close"
     :show-footer="false"
     title="添加到歌单"
-    width="25vw"
+    width="min(25rem, 100%)"
   >
     <template slot="default">
       <div class="new-playlist-button" @click="newPlaylist"
@@ -112,7 +112,8 @@ export default {
   display: flex;
   justify-content: center;
   align-items: center;
-  font-size: 16px;
+  font-size: clamp(0.875rem, 0.85rem + 0.2vw, 1rem);
+  min-height: 2.75rem;
   font-weight: 500;
   color: var(--color-text);
   background: var(--color-secondary-bg-for-transparent);
@@ -154,7 +155,7 @@ export default {
     justify-content: center;
   }
   .title {
-    font-size: 16px;
+    font-size: clamp(0.875rem, 0.85rem + 0.2vw, 1rem);
     font-weight: 500;
     color: var(--color-text);
     padding-right: 16px;

@@ -1,5 +1,11 @@
 <template>
-  <div class="track-list">
+  <div
+    ref="root"
+    class="track-list"
+    data-layout-block="track-list"
+    :data-columns="columns"
+    :data-max-columns="columnNumber"
+  >
     <ContextMenu ref="menu">
       <div v-show="type !== 'cloudDisk'" class="item-info">
         <img
@@ -60,14 +66,16 @@
       >
     </ContextMenu>
 
-    <div :style="listStyles">
+    <div class="track-list-body">
       <TrackListItem
         v-for="(track, index) in tracks"
         :key="itemKey === 'id' ? track.id : `${track.id}${index}`"
         :track-prop="track"
         :track-no="index + 1"
         :highlight-playing-track="highlightPlayingTrack"
-        @dblclick.native="playThisList(track.id || track.songId)"
+        :compact-layout="isCompact"
+        @click.native="handleTrackClick($event, track)"
+        @dblclick.native="handleTrackDoubleClick(track)"
         @click.right.native="openMenu($event, track, index)"
       />
     </div>
@@ -83,6 +91,8 @@ import { isAccountLoggedIn } from '@/utils/auth';
 import TrackListItem from '@/components/TrackListItem.vue';
 import ContextMenu from '@/components/ContextMenu.vue';
 import locale from '@/locale';
+import viewport from '@/mixins/viewport';
+import { observeSize, visibleTrackColumns } from '@/utils/layout';
 
 export default {
   name: 'TrackList',
@@ -90,6 +100,7 @@ export default {
     TrackListItem,
     ContextMenu,
   },
+  mixins: [viewport],
   props: {
     tracks: {
       type: Array,
@@ -151,11 +162,24 @@ export default {
         al: { picUrl: '' },
       },
       rightClickedTrackIndex: -1,
-      listStyles: {},
+      containerWidth: 0,
+      // 长按或右键打开菜单后短暂忽略行点击，避免同一手势又触发播放
+      clickBlockedUntil: 0,
     };
   },
   computed: {
     ...mapState(['liked', 'player']),
+    // 曲目行内可以展示的数据列数，写入 data-columns 供 TrackListItem 决定隐藏哪些字段；
+    // 列表本身始终是纵向单列，不按这个值排成网格
+    columns() {
+      if (!this.containerWidth) {
+        return Math.max(1, Math.min(this.columnNumber, 2));
+      }
+      return Math.min(
+        this.columnNumber,
+        visibleTrackColumns(this.containerWidth, this.rootFontSize)
+      );
+    },
     isRightClickedTrackLiked() {
       return this.liked.songs.includes(this.rightClickedTrack?.id);
     },
@@ -170,14 +194,13 @@ export default {
         : this.rightClickedTrack;
     },
   },
-  created() {
-    if (this.type === 'tracklist') {
-      this.listStyles = {
-        display: 'grid',
-        gap: '4px',
-        gridTemplateColumns: `repeat(${this.columnNumber}, 1fr)`,
-      };
-    }
+  mounted() {
+    this.unwatchSize = observeSize(this.$refs.root, ({ width }) => {
+      this.containerWidth = width;
+    });
+  },
+  beforeDestroy() {
+    if (this.unwatchSize) this.unwatchSize();
   },
   methods: {
     ...mapMutations(['updateModal']),
@@ -185,6 +208,7 @@ export default {
     openMenu(e, track, index = -1) {
       this.rightClickedTrack = track;
       this.rightClickedTrackIndex = index;
+      this.clickBlockedUntil = Date.now() + 600;
       this.$refs.menu.openMenu(e);
     },
     closeMenu() {
@@ -195,6 +219,25 @@ export default {
         al: { picUrl: '' },
       };
       this.rightClickedTrackIndex = -1;
+    },
+    trackIDOf(track) {
+      return track.id || track.songId;
+    },
+    // 紧凑布局单击即播放；常规布局保持双击
+    handleTrackClick(event, track) {
+      if (!this.isCompact) return;
+      if (Date.now() < this.clickBlockedUntil) return;
+      const target = event.target;
+      // 链接、按钮与封面各自有跳转或操作，不当作播放手势
+      if (target instanceof Element && target.closest('a, button, img')) {
+        return;
+      }
+      this.playThisList(this.trackIDOf(track));
+    },
+    handleTrackDoubleClick(track) {
+      // 紧凑布局的单击已经播放，双击不再重复触发
+      if (this.isCompact) return;
+      this.playThisList(this.trackIDOf(track));
     },
     playThisList(trackID) {
       if (this.dbclickTrackFunc === 'default') {
@@ -309,4 +352,12 @@ export default {
 };
 </script>
 
-<style lang="scss" scoped></style>
+<style lang="scss" scoped>
+// 曲目列表固定纵向单列，每行占满容器宽度
+.track-list-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+</style>

@@ -1,5 +1,11 @@
 <template>
-  <div class="player" @click="handleClick" @mousedown="handleMouseDown">
+  <div
+    ref="player"
+    class="player"
+    data-layout-block="player"
+    @click="handleClick"
+    @mousedown="handleMouseDown"
+  >
     <div
       class="progress-bar"
       :class="{
@@ -102,6 +108,7 @@
         <div class="blank"></div>
         <div class="container" @click.stop>
           <button-icon
+            class="queue-button"
             :title="$t('player.nextUp')"
             :class="{
               active: $route.name === 'next',
@@ -170,7 +177,6 @@
           <button-icon
             class="lyrics-button"
             title="歌词"
-            style="margin-left: 12px"
             @click.native="toggleLyrics"
             ><svg-icon icon-class="arrow-up"
           /></button-icon>
@@ -188,6 +194,11 @@ import ButtonIcon from '@/components/ButtonIcon.vue';
 import VueSlider from 'vue-slider-component';
 import { goToListSource, hasListSource } from '@/utils/playList';
 import { formatTrackTime } from '@/utils/common';
+import viewport from '@/mixins/viewport';
+
+// 胶囊左右边缘拦截系统返回手势的感应宽度与最小移动距离
+const EDGE_GUARD_ZONE = 16;
+const EDGE_GUARD_MOVE = 4;
 
 export default {
   name: 'Player',
@@ -195,6 +206,7 @@ export default {
     ButtonIcon,
     VueSlider,
   },
+  mixins: [viewport],
   data() {
     return {
       mouseDownTarget: null,
@@ -225,9 +237,14 @@ export default {
   mounted() {
     this.setupMediaControls();
     window.addEventListener('keydown', this.handleKeydown);
+    // 位移与边界值不参与渲染，直接挂在实例上避免进入响应式系统
+    this.playerElement = this.$refs.player || null;
+    this.edgeTouch = null;
+    this.attachEdgeGuard();
   },
   beforeDestroy() {
     window.removeEventListener('keydown', this.handleKeydown);
+    this.detachEdgeGuard();
   },
   methods: {
     ...mapMutations(['toggleLyrics']),
@@ -240,6 +257,54 @@ export default {
     handleMouseDown(event) {
       this.mouseDownTarget = event.target;
     },
+
+    attachEdgeGuard() {
+      const element = this.playerElement;
+      if (!element) return;
+      // touchmove 必须以 passive: false 注册，才能取消系统手势与随之产生的滚动
+      element.addEventListener('touchstart', this.handleEdgeTouchStart, {
+        passive: true,
+      });
+      element.addEventListener('touchmove', this.handleEdgeTouchMove, {
+        passive: false,
+      });
+    },
+    detachEdgeGuard() {
+      const element = this.playerElement;
+      if (!element) return;
+      element.removeEventListener('touchstart', this.handleEdgeTouchStart);
+      element.removeEventListener('touchmove', this.handleEdgeTouchMove);
+      this.playerElement = null;
+      this.edgeTouch = null;
+    },
+    handleEdgeTouchStart(event) {
+      this.edgeTouch = null;
+      if (!this.isCompact) return;
+      const touch = event.touches[0];
+      const element = this.playerElement;
+      if (!touch || !element) return;
+      const rect = element.getBoundingClientRect();
+      if (
+        touch.clientX - rect.left > EDGE_GUARD_ZONE &&
+        rect.right - touch.clientX > EDGE_GUARD_ZONE
+      ) {
+        return;
+      }
+      this.edgeTouch = { x: touch.clientX, y: touch.clientY };
+    },
+    handleEdgeTouchMove(event) {
+      if (!this.edgeTouch) return;
+      const touch = event.touches[0];
+      if (!touch) return;
+      if (
+        Math.abs(touch.clientX - this.edgeTouch.x) < EDGE_GUARD_MOVE &&
+        Math.abs(touch.clientY - this.edgeTouch.y) < EDGE_GUARD_MOVE
+      ) {
+        return;
+      }
+      event.preventDefault();
+    },
+
     playPrevTrack() {
       this.player.playPrevTrack();
     },
@@ -336,7 +401,7 @@ export default {
   display: flex;
   flex-direction: column;
   justify-content: space-around;
-  height: 64px;
+  height: var(--player-height);
   backdrop-filter: saturate(180%) blur(30px);
   // background-color: rgba(255, 255, 255, 0.86);
   background-color: var(--color-navbar-bg);
@@ -357,18 +422,12 @@ export default {
 
 .controls {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  // 左右两侧由内容决定，中间控制区固定，左侧播放信息吸收剩余宽度
+  grid-template-columns: minmax(0, 1fr) auto auto;
   height: 100%;
-  padding: {
-    right: 10vw;
-    left: 10vw;
-  }
-}
-
-@media (max-width: 1336px) {
-  .controls {
-    padding: 0 5vw;
-  }
+  min-width: 0;
+  padding: 0 max(var(--gutter), var(--safe-right)) 0
+    max(var(--gutter), var(--safe-left));
 }
 
 .blank {
@@ -377,27 +436,34 @@ export default {
 
 .playing {
   display: flex;
+  min-width: 0;
 }
 
 .playing .container {
   display: flex;
   align-items: center;
+  min-width: 0;
   img {
-    height: 46px;
+    flex: 0 0 auto;
+    height: clamp(2.25rem, 1.9rem + 1.2vw, 2.875rem);
+    width: auto;
+    aspect-ratio: 1 / 1;
+    object-fit: cover;
     border-radius: 5px;
     box-shadow: 0 6px 8px -2px rgba(0, 0, 0, 0.16);
     cursor: pointer;
     user-select: none;
   }
   .track-info {
-    height: 46px;
-    margin-left: 12px;
+    height: clamp(2.25rem, 1.9rem + 1.2vw, 2.875rem);
+    min-width: 0;
+    margin-left: clamp(8px, 1vw, 12px);
     display: flex;
     flex-direction: column;
     justify-content: center;
     .name {
       font-weight: 600;
-      font-size: 16px;
+      font-size: clamp(0.875rem, 0.82rem + 0.3vw, 1rem);
       opacity: 0.88;
       color: var(--color-text);
       margin-bottom: 4px;
@@ -414,7 +480,7 @@ export default {
       }
     }
     .artist {
-      font-size: 12px;
+      font-size: clamp(0.6875rem, 0.66rem + 0.2vw, 0.75rem);
       opacity: 0.58;
       color: var(--color-text);
       display: -webkit-box;
@@ -434,6 +500,7 @@ export default {
 
 .middle-control-buttons {
   display: flex;
+  flex: 0 0 auto;
 }
 
 .middle-control-buttons .container {
@@ -441,13 +508,13 @@ export default {
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 clamp(4px, 0.6vw, 8px);
   .button-icon {
-    margin: 0 8px;
+    margin: 0 clamp(3px, 0.6vw, 8px);
   }
   .play {
-    height: 42px;
-    width: 42px;
+    height: clamp(2.25rem, 2rem + 0.8vw, 2.625rem);
+    width: clamp(2.25rem, 2rem + 0.8vw, 2.625rem);
     .svg-icon {
       width: 24px;
       height: 24px;
@@ -457,6 +524,7 @@ export default {
 
 .right-control-buttons {
   display: flex;
+  flex: 0 0 auto;
 }
 
 .right-control-buttons .container {
@@ -478,13 +546,13 @@ export default {
     display: flex;
     align-items: center;
     .volume-bar {
-      width: 84px;
+      width: clamp(3.5rem, 6vw, 5.25rem);
     }
   }
 }
 
 .like-button {
-  margin-left: 16px;
+  margin-left: clamp(8px, 1.2vw, 16px);
 }
 
 .button-icon.disabled {
@@ -496,5 +564,85 @@ export default {
   &:active {
     transform: unset;
   }
+}
+
+// 紧凑布局：底部播放栏改为悬浮胶囊。
+// 高度由 --player-height 决定，控制行 40px 与进度条热区 24px 正好填满胶囊。
+html[data-layout='compact'] .player {
+  right: 12px;
+  left: 12px;
+  bottom: calc(var(--tabbar-height) + var(--safe-bottom) + 8px);
+  flex-direction: column-reverse;
+  justify-content: flex-start;
+  border-radius: 24px;
+  // 让封面等子元素贴合胶囊的圆角
+  overflow: hidden;
+  background-color: rgba(255, 255, 255, 0.72);
+  backdrop-filter: saturate(180%) blur(24px);
+  box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.32),
+    0 2px 6px -2px rgba(0, 0, 0, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+
+html[data-layout='compact'] body[data-theme='dark'] .player {
+  background-color: rgba(28, 28, 30, 0.72);
+  box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.56),
+    0 2px 6px -2px rgba(0, 0, 0, 0.32),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+html[data-layout='compact'] .player .controls {
+  flex: 0 0 40px;
+  height: 40px;
+  padding: 0 6px 0 10px;
+}
+
+// 进度条拖动热区至少 24px：滑块本体 2px 加上下各 11px 内边距
+html[data-layout='compact'] .player .progress-bar {
+  flex: 0 0 24px;
+  box-sizing: border-box;
+  height: 24px;
+  margin: 0;
+  padding: 0 14px;
+  touch-action: none;
+}
+
+// 滑块容器的 width 由组件写成内联 auto，块级布局下会填满进度条宽度
+html[data-layout='compact'] .player .progress-bar .vue-slider {
+  height: 2px !important;
+  padding: 11px 0 !important;
+  touch-action: none;
+}
+
+html[data-layout='compact'] .player .button-icon {
+  min-height: 2.5rem;
+}
+
+// 胶囊里重新显示上一曲
+html[data-layout='compact']
+  .player
+  .middle-control-buttons
+  .container
+  > .button-icon:first-child {
+  display: flex;
+}
+
+// 胶囊只保留歌词入口，队列与循环等控制在常规布局中使用
+html[data-layout='compact']
+  .player
+  .controls
+  .right-control-buttons
+  .button-icon:not(.lyrics-button) {
+  display: none;
+}
+
+html[data-layout='compact'] .player .lyrics-button {
+  margin-left: 2px;
+}
+</style>
+
+<style lang="scss">
+// 紧凑布局的播放器是悬浮胶囊，该变量同时决定 main 的底部内边距
+html[data-layout='compact'] {
+  --player-height: 64px;
 }
 </style>

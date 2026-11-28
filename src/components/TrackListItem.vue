@@ -6,6 +6,10 @@
     :title="showUnavailableSongInGreyStyle ? track.reason : ''"
     @mouseover="hover = true"
     @mouseleave="hover = false"
+    @touchstart="handleTouchStart"
+    @touchmove="handleTouchMove"
+    @touchend="handleTouchEnd"
+    @touchcancel="handleTouchEnd"
   >
     <img
       v-if="!isAlbum"
@@ -55,6 +59,9 @@
             ><ExplicitSymbol :size="15"
           /></span>
           <ArtistsInLine :artists="artists" />
+          <span v-if="showAlbumName && albumName" class="artist-album"
+            >&nbsp;- {{ albumName }}</span
+          >
         </div>
       </div>
       <div></div>
@@ -92,6 +99,10 @@ import ExplicitSymbol from '@/components/ExplicitSymbol.vue';
 import { mapState } from 'vuex';
 import { isNil } from 'lodash';
 
+// 长按打开菜单的判定时间与允许的手指移动距离
+const LONG_PRESS_DELAY = 500;
+const LONG_PRESS_MOVE = 10;
+
 export default {
   name: 'TrackListItem',
   components: { ArtistsInLine, ExplicitSymbol },
@@ -103,10 +114,21 @@ export default {
       type: Boolean,
       default: true,
     },
+    // 紧凑布局下触摸单行需要长按才能打开菜单
+    compactLayout: {
+      type: Boolean,
+      default: false,
+    },
   },
 
   data() {
-    return { hover: false, trackStyle: {} };
+    return {
+      hover: false,
+      trackStyle: {},
+      longPressTimer: null,
+      longPressTriggered: false,
+      pressStart: null,
+    };
   },
 
   computed: {
@@ -134,6 +156,9 @@ export default {
     },
     album() {
       return this.track.album || this.track.al || this.track?.simpleSong?.al;
+    },
+    albumName() {
+      return this.album && this.album.name ? this.album.name : '';
     },
     subTitle() {
       let tn = undefined;
@@ -210,6 +235,10 @@ export default {
     },
   },
 
+  beforeDestroy() {
+    this.clearLongPress();
+  },
+
   methods: {
     goToAlbum() {
       if (this.track.al.id === 0) return;
@@ -220,6 +249,62 @@ export default {
     },
     likeThisSong() {
       this.$parent.likeATrack(this.track.id);
+    },
+    handleTouchStart(event) {
+      if (!this.compactLayout) return;
+      this.clearLongPress();
+      this.longPressTriggered = false;
+      this.pressStart = null;
+      if (event.touches.length !== 1) return;
+      const touch = event.touches[0];
+      const target = event.target;
+      // 链接、按钮与封面在长按时保留各自的原有行为
+      if (target instanceof Element && target.closest('a, button, img')) {
+        return;
+      }
+      this.pressStart = { x: touch.clientX, y: touch.clientY };
+      this.longPressTimer = setTimeout(() => {
+        this.longPressTimer = null;
+        this.longPressTriggered = true;
+        this.openContextMenu(touch.clientX, touch.clientY);
+      }, LONG_PRESS_DELAY);
+    },
+    handleTouchMove(event) {
+      if (this.longPressTimer === null || !this.pressStart) return;
+      const touch = event.touches[0];
+      if (!touch) return;
+      if (
+        Math.abs(touch.clientX - this.pressStart.x) > LONG_PRESS_MOVE ||
+        Math.abs(touch.clientY - this.pressStart.y) > LONG_PRESS_MOVE
+      ) {
+        this.clearLongPress();
+      }
+    },
+    handleTouchEnd(event) {
+      const triggered = this.longPressTriggered;
+      this.clearLongPress();
+      this.longPressTriggered = false;
+      this.pressStart = null;
+      if (!triggered) return;
+      // 菜单已经打开，取消浏览器在手指离开后补发的 click
+      if (event.cancelable) event.preventDefault();
+    },
+    clearLongPress() {
+      if (this.longPressTimer === null) return;
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    },
+    // 复用父级的 contextmenu 处理流程，坐标取长按时的触点
+    openContextMenu(clientX, clientY) {
+      this.$el.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX,
+          clientY,
+          button: 2,
+        })
+      );
     },
   },
 };
@@ -250,16 +335,20 @@ button {
 .track {
   display: flex;
   align-items: center;
-  padding: 8px;
-  border-radius: 12px;
+  min-width: 0;
+  padding: clamp(6px, 0.5vw + 4px, 10px);
+  border-radius: var(--radius-md);
   user-select: none;
+  -webkit-touch-callout: none;
+  // 去掉双击缩放等待，触摸单行可以立刻响应
+  touch-action: manipulation;
 
   .no {
     display: flex;
     justify-content: center;
     align-items: center;
     border-radius: 8px;
-    margin: 0 20px 0 10px;
+    margin: 0 clamp(8px, 1.5vw, 20px) 0 clamp(4px, 0.8vw, 10px);
     width: 12px;
     color: var(--color-text);
     cursor: default;
@@ -283,12 +372,14 @@ button {
   }
 
   img {
+    flex: 0 0 auto;
     border-radius: 8px;
-    height: 46px;
-    width: 46px;
-    margin-right: 20px;
+    height: clamp(2.25rem, 1.75rem + 1.5vw, 2.875rem);
+    width: clamp(2.25rem, 1.75rem + 1.5vw, 2.875rem);
+    margin-right: clamp(10px, 1.5vw, 20px);
     border: 1px solid rgba(0, 0, 0, 0.04);
     cursor: pointer;
+    object-fit: cover;
   }
 
   img.hover {
@@ -296,18 +387,20 @@ button {
   }
 
   .title-and-artist {
-    flex: 1;
+    flex: 1 1 auto;
+    min-width: 0;
     display: flex;
     .container {
       display: flex;
       flex-direction: column;
+      min-width: 0;
     }
     .title {
-      font-size: 18px;
+      font-size: clamp(0.9375rem, 0.9rem + 0.3vw, 1.125rem);
       font-weight: 600;
       color: var(--color-text);
       cursor: default;
-      padding-right: 16px;
+      padding-right: clamp(6px, 1vw, 16px);
       display: -webkit-box;
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 1;
@@ -327,7 +420,7 @@ button {
     }
     .artist {
       margin-top: 2px;
-      font-size: 13px;
+      font-size: clamp(0.75rem, 0.72rem + 0.2vw, 0.8125rem);
       opacity: 0.68;
       color: var(--color-text);
       display: -webkit-box;
@@ -347,9 +440,10 @@ button {
     }
   }
   .album {
-    flex: 1;
+    flex: 1 1 auto;
+    min-width: 0;
     display: flex;
-    font-size: 16px;
+    font-size: var(--font-body);
     opacity: 0.88;
     color: var(--color-text);
     display: -webkit-box;
@@ -359,20 +453,21 @@ button {
   }
   .time,
   .count {
-    font-size: 16px;
-    width: 50px;
+    flex: 0 0 auto;
+    font-size: var(--font-body);
+    min-width: 2.75rem;
     cursor: default;
     display: flex;
     justify-content: flex-end;
-    margin-right: 10px;
+    margin-right: clamp(4px, 0.8vw, 10px);
     font-variant-numeric: tabular-nums;
     opacity: 0.88;
     color: var(--color-text);
   }
   .count {
     font-weight: bold;
-    font-size: 22px;
-    line-height: 22px;
+    font-size: clamp(1.125rem, 1rem + 0.6vw, 1.375rem);
+    line-height: 1.2;
   }
 }
 
@@ -400,26 +495,27 @@ button {
 
 .track.tracklist {
   img {
-    height: 36px;
-    width: 36px;
+    height: clamp(2rem, 1.75rem + 0.8vw, 2.25rem);
+    width: clamp(2rem, 1.75rem + 0.8vw, 2.25rem);
     border-radius: 6px;
-    margin-right: 14px;
+    margin-right: clamp(8px, 1vw, 14px);
     cursor: pointer;
   }
   .title {
-    font-size: 16px;
+    font-size: clamp(0.875rem, 0.85rem + 0.2vw, 1rem);
   }
   .artist {
-    font-size: 12px;
+    font-size: clamp(0.6875rem, 0.65rem + 0.2vw, 0.75rem);
   }
 }
 
 .track.album {
-  height: 32px;
+  min-height: 2rem;
 }
 
 .actions {
-  width: 80px;
+  flex: 0 0 auto;
+  min-width: 2.5rem;
   display: flex;
   justify-content: flex-end;
 }
@@ -444,5 +540,23 @@ button {
     color: var(--color-primary);
     opacity: 0.78;
   }
+}
+
+// 专辑名默认独立成列；紧凑布局把它并入歌手行，格式为“歌手 - 专辑”
+.artist-album {
+  display: none;
+}
+
+html[data-layout='compact'] .artist-album {
+  display: inline;
+}
+
+html[data-layout='compact'] .album {
+  display: none;
+}
+
+// 紧凑布局保证每行的触摸目标不小于 44px
+html[data-layout='compact'] .track {
+  min-height: 2.75rem;
 }
 </style>
