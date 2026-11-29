@@ -1,0 +1,926 @@
+import { test, expect, type Page } from '@playwright/test';
+import {
+  openHome,
+  openFirstPlaylist,
+  openPlaylistById,
+  playFirstTrack,
+  openLyricsPage,
+  waitForTwoFrames,
+} from './helpers';
+
+// task-6：歌词页面板记忆、底栏新布局、封面面板三段宽度与间距、
+// 歌词入场行位置稳定、触摸拖动后的非当前行模糊恢复。
+// 全部用例走真实接口与真实页面流程，不拦截网络；数值按 lead 的最终合同断言。
+const VIEWPORT = { width: 390, height: 844 };
+const PLAYLIST_ID = 5278068783;
+
+test.use({ locale: 'zh-CN' });
+
+type HeroSample = {
+  t: number;
+  exists: boolean;
+  scale: number | null;
+  tx: number | null;
+  ty: number | null;
+  target: {
+    display: string;
+    visibility: string;
+    opacity: string;
+  } | null;
+};
+
+type HeroTimeline = {
+  samples: HeroSample[];
+  clickTime: number | null;
+};
+
+type LyricLineTop = {
+  text: string;
+  top: number;
+  bottom: number;
+  height: number;
+};
+
+type LineTopSample = {
+  target: number;
+  at: number;
+  lines: LyricLineTop[];
+};
+
+async function expectPane(page: Page, pane: 'cover' | 'lyric') {
+  await expect(page.locator('.lyrics-page')).toHaveAttribute('data-pane', pane);
+}
+
+async function enterFromPlaylist(page: Page) {
+  await page.setViewportSize(VIEWPORT);
+  await openPlaylistById(page, PLAYLIST_ID);
+  await playFirstTrack(page);
+  await openLyricsPage(page);
+  await expect(page.locator('.lyrics-page')).toBeVisible();
+  await expectPane(page, 'cover');
+  await expect(page.locator('.lyrics-page .left-side')).toBeVisible();
+  await expect(page.locator('.lyrics-page .lyric-controls')).not.toHaveClass(
+    /is-visible/
+  );
+}
+
+/** 真实流程：首页 → 第一个歌单 → 播放 → 播放器空白处进入歌词页 */
+async function enterFromHome(page: Page) {
+  await page.setViewportSize(VIEWPORT);
+  await openHome(page);
+  await openFirstPlaylist(page);
+  await playFirstTrack(page);
+  await openLyricsPage(page);
+  await expect(page.locator('.lyrics-page')).toBeVisible();
+  await expectPane(page, 'cover');
+  await expect(page.locator('.lyrics-page .left-side')).toBeVisible();
+}
+
+async function switchToLyricPane(page: Page) {
+  await page.locator('.lyrics-page .left-side .cover').click();
+  await expectPane(page, 'lyric');
+  await expect(page.locator('.lyrics-page .right-side')).toBeVisible();
+  await expect(page.locator('.lyrics-page .lyric-topbar-back')).toBeVisible();
+}
+
+async function waitForHeroIdle(page: Page) {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const hero = document.querySelector('.lyrics-hero');
+          const pageElement = document.querySelector('.lyrics-page');
+          const running = Boolean(
+            pageElement && pageElement.classList.contains('hero-running')
+          );
+          return !hero && !running;
+        }),
+      { message: 'Hero 动画应结束', timeout: 10_000 }
+    )
+    .toBe(true);
+}
+
+async function waitForVisibleLyricLines(page: Page, minimum = 1) {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const player = document.querySelector('.amll-lyric-player');
+          if (!player) return 0;
+          return Array.from(
+            player.querySelectorAll('[class*="lyricLineWrapper"]')
+          ).filter(element => {
+            const rect = element.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          }).length;
+        }),
+      { message: '歌词行应完成渲染', timeout: 30_000 }
+    )
+    .toBeGreaterThanOrEqual(minimum);
+}
+
+/** 找一个应用会判定为空白的位置：优先歌词行之间的空隙，再退回行内无文字区域 */
+async function findBlankLyricPosition(page: Page) {
+  return page
+    .locator('.lyrics-page .lyrics-body')
+    .evaluate(element => {
+      const bodyRect = element.getBoundingClientRect();
+      if (bodyRect.width === 0 || bodyRect.height === 0) return null;
+      const topbar = document.querySelector('.lyrics-page .lyric-topbar');
+      const controls = document.querySelector('.lyrics-page .lyric-controls');
+      const controlsVisible = Boolean(
+        controls && controls.classList.contains('is-visible')
+      );
+      const minY =
+        Math.max(
+          bodyRect.top,
+          topbar ? topbar.getBoundingClientRect().bottom : bodyRect.top
+        ) + 6;
+      const maxY =
+        Math.min(
+          bodyRect.bottom,
+          controlsVisible
+            ? controls.getBoundingClientRect().top
+            : bodyRect.bottom
+        ) - 6;
+      if (maxY <= minY) return null;
+      const player = document.querySelector('.amll-lyric-player');
+      const lineRects = player
+        ? Array.from(player.querySelectorAll('[class*="lyricLineWrapper"]'))
+            .map(wrapper => wrapper.getBoundingClientRect())
+            .filter(rect => rect.width > 0 && rect.height > 0)
+        : [];
+      const isBlocked = (x: number, y: number) => {
+        const target = document.elementFromPoint(x, y);
+        if (!target) return true;
+        if (
+          target.closest(
+            '.lyric-topbar, .lyric-controls, .context-menu, button'
+          )
+        ) {
+          return true;
+        }
+        const caret = document.caretRangeFromPoint(x, y);
+        if (
+          caret &&
+          caret.startContainer.nodeType === Node.TEXT_NODE &&
+          (caret.startContainer.textContent || '').trim()
+        ) {
+          const textParent = caret.startContainer.parentElement;
+          if (
+            textParent &&
+            (target === textParent || textParent.contains(target))
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
+      const xs = [
+        bodyRect.left + 8,
+        bodyRect.right - 8,
+        bodyRect.left + bodyRect.width / 2,
+      ];
+      for (let y = minY + 2; y <= maxY - 2; y += 4) {
+        const covered = lineRects.some(
+          rect => y >= rect.top - 2 && y <= rect.bottom + 2
+        );
+        if (covered) continue;
+        for (const x of xs) {
+          if (!isBlocked(x, y)) {
+            return { x: x - bodyRect.left, y: y - bodyRect.top };
+          }
+        }
+      }
+      for (let y = minY + 2; y <= maxY - 2; y += 6) {
+        for (const x of xs) {
+          if (!isBlocked(x, y)) {
+            return { x: x - bodyRect.left, y: y - bodyRect.top };
+          }
+        }
+      }
+      return null;
+    });
+}
+
+async function clickBlankLyricsArea(page: Page) {
+  const body = page.locator('.lyrics-page .lyrics-body');
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const position = await findBlankLyricPosition(page);
+    if (position) {
+      await body.click({ position });
+      return;
+    }
+    await page.waitForTimeout(100);
+  }
+  throw new Error('找不到可点击的歌词空白区域');
+}
+
+async function waitForLyricControlsSettled(page: Page) {
+  await expect
+    .poll(
+      () =>
+        page
+          .locator('.lyrics-page .lyric-controls')
+          .evaluate(element => {
+            const style = getComputedStyle(element);
+            if (Number.parseFloat(style.opacity) < 1) return false;
+            const matrix =
+              style.transform === 'none'
+                ? new DOMMatrixReadOnly()
+                : new DOMMatrixReadOnly(style.transform);
+            return Math.abs(matrix.m42) < 0.5;
+          }),
+      { message: '控制栏滑入过渡应结束', timeout: 5_000 }
+    )
+    .toBe(true);
+}
+
+/** 安装 Hero 采样器：记录 .lyrics-hero 是否存在、transform 与目标元素状态 */
+async function startHeroSampler(page: Page, targetSelector: string) {
+  await page.evaluate(
+    ({ selector }) => {
+      const state: any = {
+        samples: [],
+        clickTime: null,
+        running: true,
+        targetSelector: selector,
+        onClick: null,
+      };
+      (window as any).__lyricsHeroSampler = state;
+      const parse = (value: string) => {
+        const matrix = /^matrix\(([^)]+)\)$/.exec(value);
+        if (matrix) {
+          const parts = matrix[1].split(',').map(Number);
+          return {
+            scale: Math.hypot(parts[0], parts[1]),
+            tx: parts[4],
+            ty: parts[5],
+          };
+        }
+        const matrix3d = /^matrix3d\(([^)]+)\)$/.exec(value);
+        if (matrix3d) {
+          const parts = matrix3d[1].split(',').map(Number);
+          return {
+            scale: Math.hypot(parts[0], parts[1]),
+            tx: parts[12],
+            ty: parts[13],
+          };
+        }
+        return { scale: null, tx: null, ty: null };
+      };
+      const readTarget = () => {
+        const element = document.querySelector(state.targetSelector);
+        if (!element) return null;
+        const style = getComputedStyle(element);
+        return {
+          display: style.display,
+          visibility: style.visibility,
+          opacity: style.opacity,
+        };
+      };
+      const tick = () => {
+        if (!state.running) return;
+        const hero = document.querySelector('.lyrics-hero');
+        const motion = hero
+          ? parse(getComputedStyle(hero).transform)
+          : { scale: null, tx: null, ty: null };
+        state.samples.push({
+          t: performance.now(),
+          exists: Boolean(hero),
+          scale: motion.scale,
+          tx: motion.tx,
+          ty: motion.ty,
+          target: readTarget(),
+        });
+        requestAnimationFrame(tick);
+      };
+      state.onClick = () => {
+        if (state.clickTime === null) state.clickTime = performance.now();
+      };
+      window.addEventListener('click', state.onClick, true);
+      requestAnimationFrame(tick);
+    },
+    { selector: targetSelector }
+  );
+}
+
+async function stopHeroSampler(page: Page) {
+  return page.evaluate(() => {
+    const state = (window as any).__lyricsHeroSampler;
+    if (!state) throw new Error('Hero 采样器未安装');
+    state.running = false;
+    if (state.onClick) {
+      window.removeEventListener('click', state.onClick, true);
+      state.onClick = null;
+    }
+    return { samples: state.samples, clickTime: state.clickTime };
+  }) as Promise<HeroTimeline>;
+}
+
+/**
+ * Hero 连续性：点击首帧存在、动画期间不连续缺失、transform 单调无回弹、
+ * 消失后的下一帧目标元素立即可见。逐帧 35% 位移判据由专门的 Hero 用例覆盖，
+ * 这里不重复，避免把入场稳定性用例变成掉帧敏感用例。
+ */
+function assertHeroContinuous(timeline: HeroTimeline) {
+  const { samples, clickTime } = timeline;
+  expect(clickTime, '应捕获到切换面板的点击事件').not.toBeNull();
+  const clickIndex = samples.findIndex(
+    sample => sample.t >= (clickTime as number)
+  );
+  expect(clickIndex, '点击之后应有帧采样').toBeGreaterThanOrEqual(0);
+  const firstAfterClick = samples[clickIndex];
+  const within25ms = samples
+    .slice(clickIndex)
+    .find(sample => sample.exists && sample.t - (clickTime as number) <= 25);
+  expect(
+    firstAfterClick.exists || Boolean(within25ms),
+    '点击后的第 1 个采样帧（或 25ms 内）应插入 .lyrics-hero'
+  ).toBe(true);
+
+  const heroIndexes = samples.reduce<number[]>((list, sample, index) => {
+    if (sample.exists) list.push(index);
+    return list;
+  }, []);
+  expect(heroIndexes.length, '应采样到 .lyrics-hero 的动画帧').toBeGreaterThan(
+    2
+  );
+  const firstHero = heroIndexes[0];
+  const lastHero = heroIndexes[heroIndexes.length - 1];
+  let gap = 0;
+  let maxGap = 0;
+  for (let index = firstHero; index <= lastHero; index += 1) {
+    if (samples[index].exists) {
+      gap = 0;
+    } else {
+      gap += 1;
+      maxGap = Math.max(maxGap, gap);
+    }
+  }
+  expect(
+    maxGap,
+    '.lyrics-hero 在动画期间不应连续缺失 2 帧'
+  ).toBeLessThanOrEqual(1);
+
+  const motion = samples
+    .slice(firstHero, lastHero + 1)
+    .filter(
+      sample =>
+        sample.exists &&
+        typeof sample.scale === 'number' &&
+        typeof sample.tx === 'number' &&
+        typeof sample.ty === 'number'
+    );
+  expect(motion.length, 'Hero 运动帧应能读取 transform').toBeGreaterThan(3);
+  for (let index = 1; index < motion.length; index += 1) {
+    const prev = motion[index - 1];
+    const curr = motion[index];
+    expect(
+      curr.scale!,
+      'Hero scale 应单调不增（无回弹）'
+    ).toBeLessThanOrEqual(prev.scale! + 0.01);
+    expect(
+      curr.tx!,
+      'Hero 横向 translate 应单调递减'
+    ).toBeLessThanOrEqual(prev.tx! + 0.75);
+    expect(
+      curr.ty!,
+      'Hero 纵向 translate 应单调递减'
+    ).toBeLessThanOrEqual(prev.ty! + 0.75);
+  }
+
+  const after = samples[lastHero + 1] ? samples[lastHero + 1].target : null;
+  expect(after, 'Hero 消失后下一帧应能读取目标元素').not.toBeNull();
+  expect(after!.display, 'Hero 消失后目标元素不应是 display:none').not.toBe(
+    'none'
+  );
+  expect(
+    after!.visibility,
+    'Hero 消失后目标元素 visibility 不应是 hidden'
+  ).not.toBe('hidden');
+  expect(
+    parseFloat(after!.opacity),
+    'Hero 消失后目标元素应立即可见（opacity 为 1）'
+  ).toBeGreaterThanOrEqual(0.99);
+}
+
+/** 安装歌词行 top 采样器：点击后第 200ms 与第 900ms 各取一次可见行 */
+async function startLineTopSampler(page: Page) {
+  await page.evaluate(() => {
+    const state: any = { start: null, samples: [], running: true, onClick: null };
+    (window as any).__lyricLineTopSampler = state;
+    const normalize = (value: string | null) =>
+      (value || '').replace(/\s+/g, '');
+    const read = () => {
+      const player = document.querySelector('.amll-lyric-player');
+      if (!player) return [];
+      return Array.from(
+        player.querySelectorAll('[class*="lyricLineWrapper"]')
+      )
+        .map(wrapper => {
+          const rect = wrapper.getBoundingClientRect();
+          const main = wrapper.querySelector('[class*="lyricMainLine"]');
+          return {
+            text: normalize(main ? main.textContent : ''),
+            top: rect.top,
+            bottom: rect.bottom,
+            height: rect.height,
+          };
+        })
+        .filter(
+          line =>
+            line.text &&
+            line.height > 0 &&
+            line.bottom > 0 &&
+            line.top < window.innerHeight
+        );
+    };
+    state.onClick = () => {
+      if (state.start === null) state.start = performance.now();
+    };
+    window.addEventListener('click', state.onClick, true);
+    const tick = () => {
+      if (!state.running) return;
+      if (state.start !== null) {
+        const elapsed = performance.now() - state.start;
+        if (state.samples.length === 0 && elapsed >= 200) {
+          state.samples.push({ target: 200, at: elapsed, lines: read() });
+        }
+        if (state.samples.length === 1 && elapsed >= 900) {
+          state.samples.push({ target: 900, at: elapsed, lines: read() });
+        }
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+async function stopLineTopSampler(page: Page) {
+  return page.evaluate(() => {
+    const state = (window as any).__lyricLineTopSampler;
+    if (!state) throw new Error('歌词行采样器未安装');
+    state.running = false;
+    if (state.onClick) {
+      window.removeEventListener('click', state.onClick, true);
+      state.onClick = null;
+    }
+    return { samples: state.samples };
+  }) as Promise<{ samples: LineTopSample[] }>;
+}
+
+/** 读取非当前行与当前行的 computed filter */
+async function readLyricFilters(page: Page) {
+  return page.evaluate(() => {
+    const player = document.querySelector('.amll-lyric-player');
+    if (!player) {
+      return { lines: [], nonActive: 0, blurred: 0, active: 0 };
+    }
+    const lines = Array.from(
+      player.querySelectorAll('[class*="lyricLineWrapper"]')
+    )
+      .map(wrapper => {
+        const rect = wrapper.getBoundingClientRect();
+        const main = wrapper.querySelector('[class*="lyricMainLine"]');
+        const line = wrapper.querySelector(
+          '[class*="lyricLine"]:not([class*="Wrapper"])'
+        );
+        const active = Boolean(
+          main &&
+            main.className
+              .split(/\s+/)
+              .some(name => name.indexOf('active') >= 0)
+        );
+        return {
+          text: (main ? main.textContent : '').trim().slice(0, 30),
+          active,
+          height: rect.height,
+          top: Math.round(rect.top),
+          wrapperFilter: getComputedStyle(wrapper).filter,
+          lineFilter: line ? getComputedStyle(line).filter : 'none',
+        };
+      })
+      .filter(
+        line =>
+          line.text &&
+          line.height > 0 &&
+          line.top < window.innerHeight &&
+          line.top + line.height > 0
+      );
+    const nonActive = lines.filter(line => !line.active);
+    return {
+      lines,
+      nonActive: nonActive.length,
+      blurred: nonActive.filter(
+        line =>
+          line.lineFilter.indexOf('blur(') >= 0 ||
+          line.wrapperFilter.indexOf('blur(') >= 0
+      ).length,
+      unblurred: nonActive.filter(
+        line =>
+          line.lineFilter.indexOf('blur(') < 0 &&
+          line.wrapperFilter.indexOf('blur(') < 0
+      ).length,
+      active: lines.filter(line => line.active).length,
+    };
+  });
+}
+
+/** 播放器空白处重新打开歌词页（关闭整页后使用） */
+async function reopenLyricsPage(page: Page) {
+  await page.locator('.player .playing .blank').first().click();
+  await expect(page.locator('.lyrics-page')).toBeVisible({ timeout: 15_000 });
+}
+
+test.describe('歌词页面板记忆', () => {
+  test('从歌词面板关闭整页后重新打开仍停在歌词面板', async ({ page }) => {
+    await enterFromHome(page);
+    await switchToLyricPane(page);
+    await waitForHeroIdle(page);
+
+    await page.locator('.lyrics-page .lyric-topbar-back').click();
+    await expect(page.locator('.lyrics-page')).toBeHidden({ timeout: 10_000 });
+
+    await reopenLyricsPage(page);
+    await waitForHeroIdle(page);
+    await expectPane(page, 'lyric');
+    await expect(page.locator('.lyrics-page .right-side')).toBeVisible();
+    await expect(page.locator('.lyrics-page .left-side')).toBeHidden();
+  });
+
+  test('从封面面板关闭整页后重新打开仍停在封面面板', async ({ page }) => {
+    await enterFromHome(page);
+    // 先经过歌词面板，再回到封面面板，确保记住的是最后一次面板
+    await switchToLyricPane(page);
+    await waitForHeroIdle(page);
+    await page.locator('.lyrics-page .lyric-topbar-cover').click();
+    await expectPane(page, 'cover');
+    await waitForHeroIdle(page);
+
+    await page.locator('.lyrics-page .close-button.back-button').click();
+    await expect(page.locator('.lyrics-page')).toBeHidden({ timeout: 10_000 });
+
+    await reopenLyricsPage(page);
+    await waitForHeroIdle(page);
+    await expectPane(page, 'cover');
+    await expect(page.locator('.lyrics-page .left-side')).toBeVisible();
+    await expect(page.locator('.lyrics-page .right-side')).toBeHidden();
+  });
+});
+
+test.describe('歌词页布局', () => {
+  test('歌词态控制栏 5 个按钮的顺序、居中与尺寸', async ({ page }) => {
+    await enterFromPlaylist(page);
+    await switchToLyricPane(page);
+    await waitForHeroIdle(page);
+    await clickBlankLyricsArea(page);
+
+    const controls = page.locator('.lyrics-page .lyric-controls');
+    await expect(controls).toHaveClass(/is-visible/);
+    await waitForLyricControlsSettled(page);
+    await waitForTwoFrames(page);
+
+    // 循环/随机并入播放行后，单独的底部行不再存在
+    await expect(
+      page.locator('.lyrics-page .lyric-controls-bottom')
+    ).toHaveCount(0);
+
+    const metrics = await page.evaluate(() => {
+      const read = (element: Element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+          width: rect.width,
+          height: rect.height,
+        };
+      };
+      const controlsElement = document.querySelector(
+        '.lyrics-page .lyric-controls'
+      );
+      const row = document.querySelector(
+        '.lyrics-page .lyric-controls-buttons'
+      );
+      const play = document.querySelector('#lyric-play');
+      if (!controlsElement || !row || !play) {
+        throw new Error('找不到控制栏、播放行或播放按钮');
+      }
+      const visibleIcon = (button: Element) => {
+        const icons = Array.from(button.querySelectorAll('svg'));
+        const icon =
+          icons.find(svg => getComputedStyle(svg).display !== 'none') ||
+          icons[0];
+        const use = icon ? icon.querySelector('use') : null;
+        if (!use) return '';
+        return (
+          use.getAttribute('xlink:href') || use.getAttribute('href') || ''
+        );
+      };
+      const buttons = Array.from(row.querySelectorAll('button'))
+        .filter(button => button.getBoundingClientRect().width > 0)
+        .map(button => ({
+          id: button.id,
+          icon: visibleIcon(button),
+          rect: read(button),
+        }))
+        .sort((a, b) => a.rect.left - b.rect.left);
+      return {
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        controls: read(controlsElement),
+        row: read(row),
+        play: read(play),
+        buttons,
+      };
+    });
+
+    expect(metrics.buttons.length, '普通播放时播放行应恰好 5 个按钮').toBe(5);
+    const kinds = metrics.buttons.map(button => {
+      if (button.id === 'lyric-play') return 'play';
+      if (button.icon.indexOf('shuffle') >= 0) return 'shuffle';
+      if (button.icon.indexOf('repeat') >= 0) return 'repeat';
+      if (button.icon.indexOf('previous') >= 0) return 'previous';
+      if (button.icon.indexOf('next') >= 0) return 'next';
+      return 'unknown';
+    });
+    expect(kinds, '按钮顺序应为循环、上一曲、播放、下一曲、随机').toEqual([
+      'repeat',
+      'previous',
+      'play',
+      'next',
+      'shuffle',
+    ]);
+
+    expect(
+      Math.abs(
+        metrics.play.left +
+          metrics.play.width / 2 -
+          (metrics.row.left + metrics.row.width / 2)
+      ),
+      '播放按钮中心与播放行中心偏差应不超过 1px'
+    ).toBeLessThanOrEqual(1);
+
+    expect(
+      Math.abs(metrics.controls.height - metrics.viewport.height * 0.2),
+      '.lyric-controls 高度应约等于视口高度的 20%（±3px）'
+    ).toBeLessThanOrEqual(3);
+
+    const repeat = metrics.buttons[0].rect;
+    const shuffle = metrics.buttons[4].rect;
+    for (const [name, rect] of [
+      ['循环', repeat],
+      ['随机', shuffle],
+    ] as const) {
+      expect(rect.width, name + '按钮宽度应不小于 40px').toBeGreaterThanOrEqual(
+        40
+      );
+      expect(
+        rect.height,
+        name + '按钮高度应不小于 40px'
+      ).toBeGreaterThanOrEqual(40);
+    }
+  });
+
+  test('封面面板封面宽度、三段递进与三行间距', async ({ page }) => {
+    await enterFromPlaylist(page);
+    await waitForTwoFrames(page);
+
+    const metrics = await page.evaluate(() => {
+      const query = (selector: string) => {
+        const element = document.querySelector(selector);
+        if (!element) throw new Error('找不到 ' + selector);
+        return element;
+      };
+      const read = (element: Element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          width: rect.width,
+          height: rect.height,
+          top: rect.top,
+          bottom: rect.bottom,
+          left: rect.left,
+        };
+      };
+      const cover = query('.lyrics-page .left-side .cover .cover-container');
+      const topPart = query('.lyrics-page .left-side .controls .top-part');
+      const progress = query(
+        '.lyrics-page .left-side .controls .progress-bar'
+      );
+      const controls = query('.lyrics-page .left-side .controls');
+      const media = query(
+        '.lyrics-page .left-side .controls .media-controls'
+      );
+      return {
+        cover: read(cover),
+        topPart: read(topPart),
+        progress: read(progress),
+        controlsMarginTop: Number.parseFloat(
+          getComputedStyle(controls).marginTop
+        ),
+        progressMarginTop: Number.parseFloat(
+          getComputedStyle(progress).marginTop
+        ),
+        mediaMarginTop: Number.parseFloat(getComputedStyle(media).marginTop),
+      };
+    });
+
+    expect(
+      metrics.cover.width,
+      '封面宽度应小于 .top-part 宽度'
+    ).toBeLessThan(metrics.topPart.width);
+    expect(
+      metrics.topPart.width,
+      '.top-part 宽度应小于 .progress-bar 宽度'
+    ).toBeLessThan(metrics.progress.width);
+    expect(
+      metrics.cover.width,
+      '封面宽度应不小于 245px（当前实现约 226px）'
+    ).toBeGreaterThanOrEqual(245);
+    expect(
+      metrics.cover.top,
+      '封面顶边应更靠上（< 200px）'
+    ).toBeLessThan(200);
+    expect(
+      metrics.controlsMarginTop,
+      '.controls margin-top 应不小于 20px'
+    ).toBeGreaterThanOrEqual(20);
+    expect(
+      metrics.progressMarginTop,
+      '.progress-bar margin-top 应不小于 15px'
+    ).toBeGreaterThanOrEqual(15);
+    expect(
+      metrics.mediaMarginTop,
+      '.media-controls margin-top 应不小于 20px'
+    ).toBeGreaterThanOrEqual(20);
+  });
+});
+
+test.describe('歌词入场稳定与 Hero 连续', () => {
+  test('暂停后切到歌词面板：200ms 与 900ms 行位置稳定且 Hero 连续', async ({
+    page,
+  }) => {
+    await enterFromPlaylist(page);
+
+    const playButton = page.locator('#play');
+    await expect(playButton).toHaveAttribute('title', '暂停', {
+      timeout: 30_000,
+    });
+    await playButton.click();
+    await expect(playButton).toHaveAttribute('title', '播放');
+
+    await startHeroSampler(page, '.lyrics-page .lyric-topbar-cover');
+    await startLineTopSampler(page);
+    await page.locator('.lyrics-page .left-side .cover').click();
+    await page.waitForTimeout(1100);
+
+    const timeline = await stopHeroSampler(page);
+    const { samples } = await stopLineTopSampler(page);
+
+    assertHeroContinuous(timeline);
+    await expectPane(page, 'lyric');
+    await expect(page.locator('.lyrics-hero')).toHaveCount(0);
+
+    expect(samples.length, '应取得 200ms 与 900ms 两次行位置采样').toBe(2);
+    expect(samples[0].at, '第一次采样应落在 200ms 之后').toBeGreaterThanOrEqual(
+      200
+    );
+    expect(samples[1].at, '第二次采样应落在 900ms 之后').toBeGreaterThanOrEqual(
+      900
+    );
+
+    const countTexts = (lines: LineTopSample['lines']) => {
+      const counts = new Map<string, number>();
+      for (const line of lines) {
+        if (!line.text) continue;
+        counts.set(line.text, (counts.get(line.text) || 0) + 1);
+      }
+      return counts;
+    };
+    const firstCounts = countTexts(samples[0].lines);
+    const secondCounts = countTexts(samples[1].lines);
+    const unique = (line: LyricLineTop) =>
+      Boolean(
+        line.text &&
+          firstCounts.get(line.text) === 1 &&
+          secondCounts.get(line.text) === 1
+      );
+    const uniqueFirst = new Map(
+      samples[0].lines
+        .filter(unique)
+        .map(line => [line.text, line] as const)
+    );
+    const uniqueSecond = new Map(
+      samples[1].lines
+        .filter(unique)
+        .map(line => [line.text, line] as const)
+    );
+    const deviations: {
+      text: string;
+      firstTop: number;
+      secondTop: number;
+      deviation: number;
+    }[] = [];
+    for (const [text, first] of uniqueFirst) {
+      const second = uniqueSecond.get(text);
+      if (!second) continue;
+      deviations.push({
+        text: text.slice(0, 20),
+        firstTop: first.top,
+        secondTop: second.top,
+        deviation: Math.abs(second.top - first.top),
+      });
+    }
+    expect(
+      deviations.length,
+      '200ms 与 900ms 都应看到同一批唯一非空歌词行（至少 2 行）'
+    ).toBeGreaterThanOrEqual(2);
+    const maxDeviation = Math.max(
+      ...deviations.map(item => item.deviation)
+    );
+    expect(
+      maxDeviation,
+      '同一歌词行 200ms 与 900ms 的 top 偏差应不超过 2px，实际: ' +
+        JSON.stringify(deviations.filter(item => item.deviation > 2))
+    ).toBeLessThanOrEqual(2);
+  });
+});
+
+test.describe('触摸设备歌词模糊恢复', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test('触摸拖动结束后非当前行恢复 blur 滤镜', async ({ page, context }) => {
+    await enterFromPlaylist(page);
+    await switchToLyricPane(page);
+    await waitForHeroIdle(page);
+    await waitForVisibleLyricLines(page, 3);
+
+    const center = await page.evaluate(() => {
+      const player = document.querySelector('.amll-lyric-player');
+      if (!player) throw new Error('找不到 AMLL 歌词组件');
+      const rect = player.getBoundingClientRect();
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height * 0.55,
+      };
+    });
+
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: center.x, y: center.y }],
+    });
+    for (let step = 1; step <= 6; step += 1) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: center.x, y: center.y - step * 18 }],
+      });
+      await page.waitForTimeout(30);
+    }
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+
+    // 第一段：松手后视图仍停在手动滚动位置，非当前行不应有模糊
+    let manualMetrics = await readLyricFilters(page);
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      manualMetrics = await readLyricFilters(page);
+      if (
+        manualMetrics.nonActive > 0 &&
+        manualMetrics.unblurred === manualMetrics.nonActive
+      ) {
+        break;
+      }
+      await page.waitForTimeout(100);
+    }
+    expect(
+      manualMetrics.nonActive,
+      '应存在非当前播放行的歌词行'
+    ).toBeGreaterThan(0);
+    expect(
+      manualMetrics.unblurred,
+      '松手后仍停在手动滚动位置时非当前行不应有 blur，实际: ' +
+        JSON.stringify(manualMetrics.lines.filter(line => !line.active))
+    ).toBe(manualMetrics.nonActive);
+
+    // 第二段：等待滚动静止 10s 后自动归位回当前行，模糊随后恢复
+    let restored = await readLyricFilters(page);
+    for (let attempt = 0; attempt < 150; attempt += 1) {
+      restored = await readLyricFilters(page);
+      if (
+        restored.nonActive > 0 &&
+        restored.blurred === restored.nonActive
+      ) {
+        break;
+      }
+      await page.waitForTimeout(100);
+    }
+    expect(
+      restored.blurred,
+      '自动归位回当前播放行后非当前行应恢复 blur(，实际: ' +
+        JSON.stringify(restored.lines.filter(line => !line.active))
+    ).toBe(restored.nonActive);
+  });
+});

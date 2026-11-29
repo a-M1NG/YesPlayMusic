@@ -8,6 +8,8 @@
         'pane-cover': mobilePane === 'cover',
         'pane-lyric': mobilePane === 'lyric',
         'hero-running': heroRunning,
+        'hero-flying': heroFlying,
+        'hero-settling': heroSettling,
       }"
       :data-pane="mobilePane"
       :data-theme="theme"
@@ -52,7 +54,7 @@
 
       <!-- 两段式布局的封面面板，split 布局下与歌词面板并排常显 -->
       <div
-        v-show="lyricsSplit || mobilePane === 'cover'"
+        v-show="lyricsSplit || mobilePane === 'cover' || heroRunning"
         class="left-side"
         @mousedown="recordPress"
         @click="onCoverClick"
@@ -176,25 +178,27 @@
               <span>{{ formatTrackTime(player.currentTrackDuration) }}</span>
             </div>
             <div class="media-controls">
-              <button-icon
-                v-show="!player.isPersonalFM"
-                :title="
-                  player.repeatMode === 'one'
-                    ? $t('player.repeatTrack')
-                    : $t('player.repeat')
-                "
-                :class="{ active: player.repeatMode !== 'off' }"
-                @click.native="switchRepeatMode"
-              >
-                <svg-icon
-                  v-show="player.repeatMode !== 'one'"
-                  icon-class="repeat"
-                />
-                <svg-icon
-                  v-show="player.repeatMode === 'one'"
-                  icon-class="repeat-1"
-                />
-              </button-icon>
+              <div class="media-side-left">
+                <button-icon
+                  v-show="!player.isPersonalFM"
+                  :title="
+                    player.repeatMode === 'one'
+                      ? $t('player.repeatTrack')
+                      : $t('player.repeat')
+                  "
+                  :class="{ active: player.repeatMode !== 'off' }"
+                  @click.native="switchRepeatMode"
+                >
+                  <svg-icon
+                    v-show="player.repeatMode !== 'one'"
+                    icon-class="repeat"
+                  />
+                  <svg-icon
+                    v-show="player.repeatMode === 'one'"
+                    icon-class="repeat-1"
+                  />
+                </button-icon>
+              </div>
               <div class="middle">
                 <button-icon
                   v-show="!player.isPersonalFM"
@@ -224,43 +228,45 @@
                   <svg-icon icon-class="next" />
                 </button-icon>
               </div>
-              <button-icon
-                v-show="!player.isPersonalFM"
-                :title="$t('player.shuffle')"
-                :class="{ active: player.shuffle }"
-                @click.native="switchShuffle"
-              >
-                <svg-icon icon-class="shuffle" />
-              </button-icon>
-              <button-icon
-                v-show="
-                  isShowLyricTypeSwitch &&
-                  $store.state.settings.showLyricsTranslation &&
-                  lyricType === 'translation'
-                "
-                :title="$t('player.translationLyric')"
-                @click.native="switchLyricType"
-              >
-                <span class="lyric-switch-icon">译</span>
-              </button-icon>
-              <button-icon
-                v-show="
-                  isShowLyricTypeSwitch &&
-                  $store.state.settings.showLyricsTranslation &&
-                  lyricType === 'romaPronunciation'
-                "
-                :title="$t('player.PronunciationLyric')"
-                @click.native="switchLyricType"
-              >
-                <span class="lyric-switch-icon">音</span>
-              </button-icon>
+              <div class="media-side-right">
+                <button-icon
+                  v-show="!player.isPersonalFM"
+                  :title="$t('player.shuffle')"
+                  :class="{ active: player.shuffle }"
+                  @click.native="switchShuffle"
+                >
+                  <svg-icon icon-class="shuffle" />
+                </button-icon>
+                <button-icon
+                  v-show="
+                    isShowLyricTypeSwitch &&
+                    $store.state.settings.showLyricsTranslation &&
+                    lyricType === 'translation'
+                  "
+                  :title="$t('player.translationLyric')"
+                  @click.native="switchLyricType"
+                >
+                  <span class="lyric-switch-icon">译</span>
+                </button-icon>
+                <button-icon
+                  v-show="
+                    isShowLyricTypeSwitch &&
+                    $store.state.settings.showLyricsTranslation &&
+                    lyricType === 'romaPronunciation'
+                  "
+                  :title="$t('player.PronunciationLyric')"
+                  @click.native="switchLyricType"
+                >
+                  <span class="lyric-switch-icon">音</span>
+                </button-icon>
+              </div>
             </div>
           </div>
         </div>
       </div>
       <!-- 两段式布局的歌词面板，只显示当前面板但保留 AMLL 实例（v-show） -->
       <div
-        v-show="lyricsSplit || mobilePane === 'lyric'"
+        v-show="lyricsSplit || mobilePane === 'lyric' || heroRunning"
         class="right-side"
         :class="{ 'has-controls': controlsVisible }"
       >
@@ -272,7 +278,7 @@
           <button
             class="lyric-topbar-back"
             title="返回"
-            @click.stop="returnToCover"
+            @click.stop="closeLyricsPage"
           >
             <svg-icon icon-class="arrow-left" />
           </button>
@@ -389,6 +395,26 @@
           <div class="lyric-controls-buttons">
             <button-icon
               v-show="!player.isPersonalFM"
+              class="lyric-controls-repeat"
+              :title="
+                player.repeatMode === 'one'
+                  ? $t('player.repeatTrack')
+                  : $t('player.repeat')
+              "
+              :class="{ active: player.repeatMode !== 'off' }"
+              @click.native="switchRepeatMode"
+            >
+              <svg-icon
+                v-show="player.repeatMode !== 'one'"
+                icon-class="repeat"
+              />
+              <svg-icon
+                v-show="player.repeatMode === 'one'"
+                icon-class="repeat-1"
+              />
+            </button-icon>
+            <button-icon
+              v-show="!player.isPersonalFM"
               :title="$t('player.previous')"
               @click.native="playPrevTrack"
             >
@@ -414,16 +440,31 @@
             >
               <svg-icon icon-class="next" />
             </button-icon>
+            <button-icon
+              v-show="!player.isPersonalFM"
+              class="lyric-controls-shuffle"
+              :title="$t('player.shuffle')"
+              :class="{ active: player.shuffle }"
+              @click.native="switchShuffle"
+            >
+              <svg-icon icon-class="shuffle" />
+            </button-icon>
           </div>
         </div>
       </div>
       <!-- 封面在缩略图与大封面之间移动的 Hero 动画层 -->
-      <div v-if="hero" class="lyrics-hero" :style="hero.style">
+      <div
+        v-if="hero"
+        ref="heroLayer"
+        class="lyrics-hero"
+        :style="hero.style"
+        @transitionend="onHeroTransitionEnd"
+      >
         <img :src="hero.src" alt="" />
       </div>
       <!-- 关闭歌词页的返回按钮：封面态与分栏布局下显示，歌词态由顶部信息条返回封面 -->
       <div
-        v-show="lyricsSplit || mobilePane === 'cover'"
+        v-show="lyricsSplit || mobilePane === 'cover' || heroRunning"
         class="close-button back-button"
         @click="toggleLyrics"
       >
@@ -445,7 +486,7 @@
       </div>
       <!-- 封面面板右上角的更多入口，触摸设备上承担喜欢与收藏操作 -->
       <div
-        v-show="!lyricsSplit && mobilePane === 'cover'"
+        v-show="!lyricsSplit && (mobilePane === 'cover' || heroRunning)"
         class="more-button"
         @click.stop="openMoreMenu"
       >
@@ -514,6 +555,13 @@ const PORTRAIT_FONT_SCALE = 1.25;
 const CONTROLS_AUTO_HIDE_DELAY = 5000;
 // 歌词区域纵向拖动触发控制栏显隐的阈值，单位像素
 const LYRIC_GESTURE_THRESHOLD = 24;
+// 封面/歌词切换的 Hero 动画时长，单位毫秒
+const HERO_DURATION = 420;
+// Hero 动画的缓动曲线：起步快、末端平滑减速，不带过冲回弹
+const HERO_EASING = 'cubic-bezier(0.32, 0.72, 0, 1)';
+// 大封面与顶部缩略图的圆角，单位像素
+const HERO_COVER_RADIUS = 12;
+const HERO_THUMBNAIL_RADIUS = 8;
 
 const electron =
   process.env.IS_ELECTRON === true ? window.require('electron') : null;
@@ -568,6 +616,10 @@ export default {
       // 封面/歌词切换时的 Hero 动画状态
       hero: null,
       heroRunning: false,
+      // 飞行段是否已经开始，控制两侧内容的交叉淡入淡出
+      heroFlying: false,
+      // Hero 落位后的交接窗口，期间禁止 left-side 的高度过渡
+      heroSettling: false,
     };
   },
   computed: {
@@ -693,6 +745,13 @@ export default {
       if (this.highQualityMode) return true;
       return Boolean(this.settings.amllEnableSpring);
     },
+    /** 用户要求减少动态效果时，面板切换直接完成，不播放跨面板飞行 */
+    prefersReducedMotion() {
+      return (
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+    },
     /** 触摸设备用取色渐变顶替持续占用 GPU 的 AMLL 动态背景 */
     showAmllBackground() {
       return (
@@ -752,16 +811,19 @@ export default {
       // 进入歌词态从隐藏控制栏开始；回到封面也要收起，避免下次进入残留
       this.hideLyricControls();
       if (pane === 'lyric') {
-        // 面板显示后直接把 AMLL 定位到当前播放行，避免从顶部滚动到当前行
-        this.alignLyricPlayerToCurrentLine();
+        // 面板显示后直接把 AMLL 定位到当前播放行，避免从顶部滚动到当前行。
+        // 这次重排会占用主线程，Hero 动画等它结束后再起步，避免飞行途中掉帧
+        this.lyricAlignPromise = this.alignLyricPlayerToCurrentLine();
       }
     },
     showLyrics(show) {
       if (show) {
         this.cancelHero();
-        // 每次打开歌词页都从封面面板开始
-        this.mobilePane = 'cover';
         this.$store.commit('enableScrolling', false);
+        // 保留上次关闭时的面板；直接从歌词面板打开时重新对齐并抑制入场动画
+        if (!this.lyricsSplit && this.mobilePane === 'lyric') {
+          this.lyricAlignPromise = this.alignLyricPlayerToCurrentLine();
+        }
       } else {
         this.cancelHero();
         this.hideLyricControls();
@@ -798,6 +860,12 @@ export default {
     // 控制栏自动隐藏定时器与纵向拖动手势状态，逐次读写不放进 data
     this.controlsHideTimer = 0;
     this.heroTimer = 0;
+    // Hero 落位后恢复 left-side 过渡的定时器
+    this.heroSettleTimer = 0;
+    // 歌词面板重排的 Promise，Hero 动画等它结束再起步
+    this.lyricAlignPromise = null;
+    // 入场稳定后恢复弹簧设置的定时器
+    this.lyricSpringRestoreTimer = 0;
     this.lyricGestureStartY = null;
     this.lyricGestureDirection = 0;
     this.getLyric();
@@ -820,6 +888,14 @@ export default {
     this.stopTouchBarLyrics();
     this.clearControlsHideTimer();
     this.cancelHero();
+    if (this.lyricSpringRestoreTimer) {
+      clearTimeout(this.lyricSpringRestoreTimer);
+      this.lyricSpringRestoreTimer = 0;
+    }
+    if (this.heroSettleTimer) {
+      clearTimeout(this.heroSettleTimer);
+      this.heroSettleTimer = 0;
+    }
     if (this.gradientSwapTimer) {
       clearTimeout(this.gradientSwapTimer);
       this.gradientSwapTimer = null;
@@ -884,33 +960,68 @@ export default {
       this.hideLyricControls();
       this.switchPane('cover');
     },
+    /**
+     * 顶部信息条的返回按钮：关闭歌词页，回到进入歌词页之前的页面。
+     * 与 Android 返回键走同一个 mutation，封面缩略图与标题仍然只回封面面板。
+     */
+    closeLyricsPage() {
+      this.toggleLyrics();
+    },
     /** 底部播放按钮点击后重置自动隐藏计时 */
     onLyricPlayButton() {
       this.playOrPause();
       this.resetControlsAutoHide();
     },
-    /** 进入歌词态时把 AMLL 直接定位到当前播放行，避免入场滚动动画 */
+    /**
+     * 进入歌词态时把 AMLL 直接定位到当前播放行，避免入场滚动动画。
+     * 返回的 Promise 在重排结束、可以安全开始 Hero 动画时兑现。
+     *
+     * 入场时保持弹簧关闭并延长行位移过渡的抑制窗口，让第一帧就是稳定排版；
+     * 等 Hero 结束、歌词已经稳定后再恢复用户的弹簧设置。
+     */
     alignLyricPlayerToCurrentLine() {
-      this.$nextTick(() => {
-        // 等面板完成一帧布局，宿主拿到真实高度后再定位
-        window.requestAnimationFrame(() => {
+      return new Promise(resolve => {
+        this.$nextTick(() => {
+          // 等面板完成一帧布局，宿主拿到真实高度后再定位
           window.requestAnimationFrame(() => {
-            const amll = this.$refs.amllLyricPlayer;
-            if (!amll || !amll.player) return;
-            const core = amll.player;
-            const time = amll.getCurrentTime();
-            const spring = this.amllEnableSpring;
-            // 暂时关闭弹簧，直接落到当前行；定位完成后再恢复用户设置
-            core.setEnableSpring(false);
-            core.setCurrentTime(time);
-            amll.rebuildLayout();
-            core.update(0);
-            core.setEnableSpring(spring);
+            window.requestAnimationFrame(() => {
+              const amll = this.$refs.amllLyricPlayer;
+              if (!amll || !amll.player) {
+                resolve();
+                return;
+              }
+              const core = amll.player;
+              const time = amll.getCurrentTime();
+              // 暂时关闭弹簧，直接落到当前行；入场的 20 帧内不让 CSS 过渡接管位移
+              core.setEnableSpring(false);
+              core.setCurrentTime(time);
+              amll.rebuildLayout(20);
+              core.update(0);
+              this.scheduleLyricSpringRestore();
+              resolve();
+            });
           });
         });
       });
     },
-    /** 切换歌词/封面面板；两段式布局下播放封面 Hero 动画 */
+    /** Hero 与歌词都稳定后恢复用户的弹簧设置，避免入场时行距收敛 */
+    scheduleLyricSpringRestore() {
+      if (this.lyricSpringRestoreTimer) {
+        clearTimeout(this.lyricSpringRestoreTimer);
+      }
+      this.lyricSpringRestoreTimer = window.setTimeout(() => {
+        this.lyricSpringRestoreTimer = 0;
+        const amll = this.$refs.amllLyricPlayer;
+        if (amll?.player) amll.player.setEnableSpring(this.amllEnableSpring);
+      }, 700);
+    },
+    /**
+     * 切换歌词/封面面板；两段式布局下播放封面 Hero 动画。
+     *
+     * Hero 层与面板切换在同一次渲染里提交：源封面隐藏时，替代它的图层已经
+     * 位于原处，首帧不会出现空档。目标位置在面板完成布局后同步测量；切到
+     * 歌词面板时还要等 AMLL 当前行重排结束再起步，避免重排卡顿吃掉动画前段。
+     */
     async switchPane(pane) {
       if (pane === this.mobilePane) return;
       if (this.lyricsSplit) {
@@ -918,24 +1029,40 @@ export default {
         return;
       }
       if (this.heroRunning) return;
-      const fromPane = this.mobilePane;
       const fromElement =
-        fromPane === 'lyric' ? this.$refs.topbarCover : this.$refs.coverArt;
-      if (!fromElement || !this.hasCoverImage) {
-        this.mobilePane = pane;
-        return;
-      }
-      const fromRect = fromElement.getBoundingClientRect();
-      if (!fromRect.width || !fromRect.height) {
+        this.mobilePane === 'lyric'
+          ? this.$refs.topbarCover
+          : this.$refs.coverArt;
+      const fromRect = fromElement?.getBoundingClientRect();
+      if (
+        !this.hasCoverImage ||
+        !fromRect ||
+        !fromRect.width ||
+        !fromRect.height ||
+        this.prefersReducedMotion
+      ) {
+        this.cancelHero();
         this.mobilePane = pane;
         return;
       }
       this.cancelHero();
+      this.stopHeroSettling();
       this.heroRunning = true;
+      this.hero = {
+        src: this.imageUrl,
+        style: {
+          left: `${fromRect.left}px`,
+          top: `${fromRect.top}px`,
+          width: `${fromRect.width}px`,
+          height: `${fromRect.height}px`,
+          borderRadius: `${Math.min(HERO_COVER_RADIUS, fromRect.width / 2)}px`,
+          transform: 'translate3d(0, 0, 0) scale(1)',
+          transition: `transform ${HERO_DURATION}ms ${HERO_EASING}, border-radius ${HERO_DURATION}ms ${HERO_EASING}`,
+        },
+      };
       this.mobilePane = pane;
       await this.$nextTick();
-      // v-show 切换后等两帧，确保目标面板已经参与布局再取 rect
-      await this.waitForPaint();
+      if (!this.hero) return;
       const toElement =
         pane === 'lyric' ? this.$refs.topbarCover : this.$refs.coverArt;
       let toRect = toElement ? toElement.getBoundingClientRect() : null;
@@ -946,15 +1073,13 @@ export default {
         this.finishHero();
         return;
       }
+      if (pane === 'lyric' && this.lyricAlignPromise) {
+        // 重排结束前先让 Hero 停在起点，避免浏览器恢复渲染时过渡已经走掉半程
+        await this.lyricAlignPromise;
+        this.lyricAlignPromise = null;
+        if (!this.hero) return;
+      }
       this.startHero(fromRect, toRect);
-    },
-    /** 等两帧绘制，确保 v-show 切换后的元素已经参与布局 */
-    waitForPaint() {
-      return new Promise(resolve => {
-        window.requestAnimationFrame(() => {
-          window.requestAnimationFrame(resolve);
-        });
-      });
     },
     /**
      * 目标元素尚未完成布局时的兜底矩形。
@@ -998,45 +1123,71 @@ export default {
       };
     },
     /**
-     * 用固定定位的封面层从起点矩形移动到终点矩形，
-     * transform 上带轻微过冲，落位后回弹到 1.0。
+     * 用固定定位的封面层从起点矩形移动到终点矩形。
+     *
+     * 起始样式已经由 switchPane 与面板切换一起提交；这里先强制浏览器算一次
+     * 起始位置的样式，再写目标值，过渡才会从当前位置连续开始。
      */
     startHero(fromRect, toRect) {
       const scale = toRect.width / fromRect.width;
-      this.hero = {
-        src: this.imageUrl,
-        style: {
-          left: `${fromRect.left}px`,
-          top: `${fromRect.top}px`,
-          width: `${fromRect.width}px`,
-          height: `${fromRect.height}px`,
-          transform: 'translate3d(0, 0, 0) scale(1)',
-          transition:
-            'transform 0.45s cubic-bezier(0.34, 1.45, 0.64, 1), opacity 0.2s ease',
-        },
-      };
       const targetTransform = `translate3d(${toRect.left - fromRect.left}px, ${
         toRect.top - fromRect.top
       }px, 0) scale(${scale})`;
+      // 图层缩小后圆角也会跟着缩小，按缩放比补偿，视觉半径才与缩略图一致
+      const targetRadius = `${HERO_THUMBNAIL_RADIUS / scale}px`;
       window.requestAnimationFrame(() => {
         if (!this.hero) return;
+        const layer = this.$refs.heroLayer;
+        if (!layer) return;
+        // 先让浏览器按起始位置算一次样式，再写目标值
+        layer.getBoundingClientRect();
+        // 起飞时再开始两侧元素的交叉淡入淡出，避免面板切换瞬间硬切
+        this.heroFlying = true;
         this.hero.style.transform = targetTransform;
+        this.hero.style.borderRadius = targetRadius;
       });
       if (this.heroTimer) clearTimeout(this.heroTimer);
       this.heroTimer = window.setTimeout(() => {
         this.heroTimer = 0;
         this.finishHero();
-      }, 480);
+      }, HERO_DURATION + 160);
+    },
+    /** 过渡真正走完后再交接，避免定时器把动画提前截断 */
+    onHeroTransitionEnd(event) {
+      if (event.target !== this.$refs.heroLayer) return;
+      if (event.propertyName !== 'transform') return;
+      this.finishHero();
     },
     finishHero() {
-      this.hero = null;
-      this.heroRunning = false;
-    },
-    cancelHero() {
       if (this.heroTimer) {
         clearTimeout(this.heroTimer);
         this.heroTimer = 0;
       }
+      const wasFlying = this.heroFlying;
+      this.hero = null;
+      this.heroRunning = false;
+      this.heroFlying = false;
+      // Hero 落位后先保持 left-side 无过渡，等普通流高度稳定后再恢复，
+      // 否则基类的 transition: all 会把高度变化做成一次上移再落回的动画
+      if (wasFlying) this.startHeroSettling();
+    },
+    /** Hero 落位后的短窗口内禁止 left-side 过渡，避免交接时高度被动画 */
+    startHeroSettling() {
+      this.stopHeroSettling();
+      this.heroSettling = true;
+      this.heroSettleTimer = window.setTimeout(() => {
+        this.heroSettleTimer = 0;
+        this.heroSettling = false;
+      }, 600);
+    },
+    stopHeroSettling() {
+      if (this.heroSettleTimer) {
+        clearTimeout(this.heroSettleTimer);
+        this.heroSettleTimer = 0;
+      }
+      this.heroSettling = false;
+    },
+    cancelHero() {
       this.finishHero();
     },
     handleFullscreenChange() {
@@ -1353,7 +1504,7 @@ export default {
       return this.playbackTimeMs;
     },
     onLyricLineClick({ line }) {
-      // 点当前播放行回封面；其他行只 seek，控制栏显隐状态保持不变
+      // 点当前播放行回封面；其他行 seek 并开始播放，控制栏显隐状态保持不变
       if (!this.lyricsSplit && this.isCurrentLyricLine(line)) {
         this.hideLyricControls();
         this.switchPane('cover');
@@ -1361,6 +1512,8 @@ export default {
       }
       this.resetControlsAutoHide();
       this.player.seek(line.startTime / 1000);
+      // 暂停状态下点其他行：跳转后直接开始播放，避免只移动进度不出声
+      if (!this.player.playing) this.player.play();
     },
     /**
      * 判断一行是否就是当前播放中的那行。
@@ -1734,13 +1887,28 @@ export default {
     }
 
     .media-controls {
-      display: flex;
-      justify-content: center;
-      margin-top: 18px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
       align-items: center;
+      margin-top: 18px;
 
       button {
         margin: 0;
+      }
+
+      .media-side-left,
+      .media-side-right {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+      }
+
+      .media-side-left {
+        justify-content: flex-end;
+      }
+
+      .media-side-right {
+        justify-content: flex-start;
       }
 
       .svg-icon {
@@ -1816,14 +1984,17 @@ export default {
     width: var(--lyrics-cover-size);
     // blur 留在容器上，图层切换只改透明度，投影的模糊程度不会随之变化
     filter: blur(16px) opacity(0.6);
+    opacity: 1;
+    // Hero 落位时投影从 0 淡入，避免大封面出现后阴影生硬地跳出来
+    transition: opacity 320ms ease;
     transform: scale(0.92, 0.96);
     z-index: -1;
   }
 }
 
 .right-side {
-  --lyrics-controls-height: 33vh;
-  --lyrics-controls-height: 34dvh;
+  --lyrics-controls-height: 20vh;
+  --lyrics-controls-height: 20dvh;
   flex: 1 1 56%;
   position: relative;
   font-weight: 600;
@@ -1931,9 +2102,8 @@ export default {
   position: fixed;
   z-index: 320;
   overflow: hidden;
-  border-radius: 0.75rem;
   pointer-events: none;
-  will-change: transform, opacity;
+  will-change: transform, border-radius;
   transform-origin: 0 0;
 
   img {
@@ -1944,10 +2114,117 @@ export default {
   }
 }
 
-// Hero 动画期间隐藏真实的缩略图与大封面，避免出现两张图
+// Hero 动画期间隐藏真实的缩略图与大封面，避免出现两张图。
+// 用 visibility 而不是 opacity：动画结束移除本类时目标立即出现，
+// 不会先经过 opacity 过渡再淡入，交接处不会闪一下。
 .lyrics-page.hero-running {
-  .left-side .cover,
+  // 只隐藏真实封面图像与加载动画，投影单独处理：收缩时投影跟着淡出，
+  // 展开落位后投影再从 0 淡入
+  .left-side .cover-image,
+  .left-side .loading-spinner,
   .lyric-topbar-cover {
+    visibility: hidden;
+    transition: none;
+  }
+
+  // 展开到封面时，投影在飞行期间保持 0，落位后再淡入
+  &.pane-cover .left-side .cover .shadow {
+    opacity: 0;
+  }
+
+  // 收缩到歌词时，投影在飞行开始后随封面一起淡出
+  &.hero-flying.pane-lyric .left-side .cover .shadow {
+    opacity: 0;
+  }
+}
+
+// 两段式布局的 Hero 期间两个面板同时显示并重叠，
+// 飞行开始后再让封面之外的内容交叉淡化，封面本身由 Hero 图层承担
+.lyrics-page.is-stacked.hero-running {
+  .left-side,
+  .right-side {
+    position: absolute;
+    // 页面用 padding-top 让出状态栏，绝对定位的浮层也要落在同一个内容盒里，
+    // 否则飞行段整页内容会向上顶进状态栏，落位后再跳回来
+    top: var(--safe-top, 0px);
+    left: 0;
+    width: 100%;
+    height: calc(100% - var(--safe-top, 0px));
+    margin: 0;
+  }
+
+  &.pane-lyric .right-side {
+    opacity: 0;
+  }
+
+  &.pane-cover .left-side {
+    opacity: 0;
+  }
+
+  &.pane-cover .close-button,
+  &.pane-cover .more-button {
+    opacity: 0;
+  }
+
+  // 基类 left-side 带 transition: all 0.5s，切换到绝对定位时会动画高度，
+  // 导致封面页内容在飞行段整体上移；飞行期间直接关掉这条过渡
+  .left-side {
+    transition: none;
+  }
+}
+
+// 落位后的交接窗口继续禁止 left-side 过渡，等普通流高度稳定后再恢复，
+// 否则从绝对定位切回普通流时高度会被 0.5s 过渡做成一次上移再落回
+.lyrics-page.is-stacked.hero-settling .left-side {
+  transition: none;
+}
+
+.lyrics-page.is-stacked.hero-running.hero-flying.pane-lyric {
+  .left-side {
+    animation: lyrics-pane-out 300ms ease forwards;
+  }
+
+  .right-side {
+    animation: lyrics-pane-in 300ms ease forwards;
+  }
+
+  .close-button,
+  .more-button {
+    animation: lyrics-pane-out 300ms ease forwards;
+  }
+}
+
+.lyrics-page.is-stacked.hero-running.hero-flying.pane-cover {
+  .right-side {
+    animation: lyrics-pane-out 300ms ease forwards;
+  }
+
+  .left-side {
+    animation: lyrics-pane-in 300ms ease forwards;
+  }
+
+  .close-button,
+  .more-button {
+    animation: lyrics-pane-in 300ms ease forwards;
+  }
+}
+
+@keyframes lyrics-pane-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: var(--pane-fade-opacity, 1);
+  }
+}
+
+@keyframes lyrics-pane-out {
+  from {
+    opacity: 1;
+  }
+
+  to {
     opacity: 0;
   }
 }
@@ -1962,7 +2239,8 @@ export default {
   flex-direction: column;
   justify-content: flex-start;
   gap: clamp(0.5rem, 2vmin, 0.75rem);
-  height: var(--lyrics-controls-height);
+  // 矮屏上 20dvh 放不下进度条与播放行，用内容所需高度兜底
+  height: max(var(--lyrics-controls-height), 9rem);
   padding: 0.75rem calc(var(--safe-right) + 1.5rem)
     calc(var(--safe-bottom) + 1rem) calc(var(--safe-left) + 1.5rem);
   box-sizing: border-box;
@@ -2004,27 +2282,45 @@ export default {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: clamp(1rem, 5vw, 2rem);
+    gap: clamp(0.25rem, 2vw, 1.25rem);
 
     button {
-      min-width: 3rem;
-      min-height: 3rem;
+      min-width: 3.25rem;
+      min-height: 3.25rem;
+      // 统一去掉 ButtonIcon 默认外边距，5 个按钮的对称间距才不会被撑偏
+      margin: 0;
     }
 
     .svg-icon {
-      width: 1.5rem;
-      height: 1.5rem;
+      width: 1.75rem;
+      height: 1.75rem;
       opacity: 0.88;
     }
 
+    .lyric-controls-repeat,
+    .lyric-controls-shuffle {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+
+      .svg-icon {
+        width: 1.5rem;
+        height: 1.5rem;
+        opacity: 0.5;
+      }
+
+      &.active .svg-icon {
+        opacity: 0.88;
+      }
+    }
+
     #lyric-play {
-      width: 3.5rem;
-      height: 3.5rem;
+      width: 4.25rem;
+      height: 4.25rem;
     }
 
     #lyric-play .svg-icon {
-      width: 2rem;
-      height: 2rem;
+      width: 2.5rem;
+      height: 2.5rem;
     }
   }
 }
@@ -2047,8 +2343,8 @@ export default {
     width: 100%;
     height: 100%;
     margin: 0;
-    padding: 3.25rem calc(var(--safe-right) + 1rem) var(--safe-bottom)
-      calc(var(--safe-left) + 1rem);
+    padding: 3.25rem calc(var(--safe-right) + 1rem)
+      calc(var(--safe-bottom) + 10vh) calc(var(--safe-left) + 1rem);
     flex-direction: column;
     align-items: center;
     justify-content: flex-start;
@@ -2068,7 +2364,7 @@ export default {
     }
 
     .cover {
-      --lyrics-cover-size: min(92vw, 58vmin);
+      --lyrics-cover-size: min(92vw, 66vmin);
       margin-top: 0;
       cursor: pointer;
     }
@@ -2076,7 +2372,7 @@ export default {
     .controls {
       max-width: none;
       width: 100%;
-      margin-top: clamp(0.75rem, 3vmin, 1.5rem);
+      margin-top: clamp(1.5rem, 5vmin, 2.5rem);
       text-align: center;
 
       .title {
@@ -2089,6 +2385,9 @@ export default {
       }
 
       .top-part {
+        // 三段宽度：封面最窄，信息行 92% 居中，进度条与播放控制占满整行
+        width: 92%;
+        margin: 0 auto;
         justify-content: space-between;
         align-items: center;
 
@@ -2127,7 +2426,8 @@ export default {
       }
 
       .progress-bar {
-        margin-top: clamp(0.75rem, 3vmin, 1.5rem);
+        width: 100%;
+        margin-top: clamp(1rem, 4vmin, 1.75rem);
 
         span {
           font-size: 0.8125rem;
@@ -2135,18 +2435,20 @@ export default {
       }
 
       .media-controls {
-        margin-top: clamp(0.75rem, 3vmin, 1.5rem);
+        width: 100%;
+        margin-top: clamp(1.5rem, 6vmin, 2.5rem);
         gap: clamp(0.5rem, 2vw, 1rem);
-        flex-wrap: wrap;
 
-        > .button-icon,
+        .media-side-left .button-icon,
+        .media-side-right .button-icon,
         .middle button {
           min-width: 3rem;
           min-height: 3rem;
           margin: 0;
         }
 
-        > .button-icon .svg-icon {
+        .media-side-left .svg-icon,
+        .media-side-right .svg-icon {
           height: 1.5rem;
           width: 1.5rem;
         }
@@ -2180,7 +2482,7 @@ export default {
     // 底部控制面板显示时为它让出高度，歌词区域不落在面板下面
     &.has-controls .lyrics-body {
       flex: 0 0 auto;
-      height: calc(100% - var(--lyrics-controls-height));
+      height: calc(100% - max(var(--lyrics-controls-height), 9rem));
     }
 
     .lyrics-container {
@@ -2197,7 +2499,13 @@ export default {
     top: calc(var(--safe-top) + 0.5rem);
     right: auto;
     left: calc(var(--safe-left) + 0.5rem);
+    // 与淡入动画的终值保持一致，动画移除时不会跳变
+    --pane-fade-opacity: 0.88;
     opacity: 0.88;
+  }
+
+  .more-button {
+    --pane-fade-opacity: 0.88;
   }
 }
 

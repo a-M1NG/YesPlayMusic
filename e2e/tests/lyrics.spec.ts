@@ -66,35 +66,94 @@ async function expectStackedExclusive(page: any, pane: 'cover' | 'lyric') {
 
 async function clickBlankLyricsArea(page: any) {
   const body = page.locator('.lyrics-page .lyrics-body');
-  const point = await body.evaluate((element: any) => {
-    const rect = element.getBoundingClientRect();
-    const candidates = [];
-    for (const fx of [0.01, 0.05, 0.5, 0.95, 0.99]) {
-      for (const fy of [0.02, 0.1, 0.5, 0.9, 0.98]) {
-        candidates.push({
-          x: rect.left + rect.width * fx,
-          y: rect.top + rect.height * fy,
-        });
-      }
-    }
-    for (const candidate of candidates) {
-      const target = document.elementFromPoint(candidate.x, candidate.y);
-      if (!target) continue;
-      if (
-        target.closest(
-          '[class*="lyricLine"], [class*="interludeDots"], [class*="bgWrapper"], .context-menu, button'
-        )
-      ) {
-        continue;
-      }
-      return {
-        x: candidate.x - rect.left,
-        y: candidate.y - rect.top,
+  const findPosition = () =>
+    body.evaluate((element: any) => {
+      const bodyRect = element.getBoundingClientRect();
+      if (bodyRect.width === 0 || bodyRect.height === 0) return null;
+      const topbar = document.querySelector('.lyrics-page .lyric-topbar');
+      const controls = document.querySelector('.lyrics-page .lyric-controls');
+      const controlsVisible = Boolean(
+        controls && controls.classList.contains('is-visible')
+      );
+      const minY =
+        Math.max(
+          bodyRect.top,
+          topbar ? topbar.getBoundingClientRect().bottom : bodyRect.top
+        ) + 6;
+      const maxY =
+        Math.min(
+          bodyRect.bottom,
+          controlsVisible
+            ? controls.getBoundingClientRect().top
+            : bodyRect.bottom
+        ) - 6;
+      if (maxY <= minY) return null;
+      const player = document.querySelector('.amll-lyric-player');
+      const lineRects = player
+        ? Array.from(player.querySelectorAll('[class*="lyricLineWrapper"]'))
+            .map(wrapper => wrapper.getBoundingClientRect())
+            .filter(rect => rect.width > 0 && rect.height > 0)
+        : [];
+      const isBlocked = (x: number, y: number) => {
+        const target = document.elementFromPoint(x, y);
+        if (!target) return true;
+        if (
+          target.closest(
+            '.lyric-topbar, .lyric-controls, .context-menu, button'
+          )
+        ) {
+          return true;
+        }
+        const caret = document.caretRangeFromPoint(x, y);
+        if (
+          caret &&
+          caret.startContainer.nodeType === Node.TEXT_NODE &&
+          (caret.startContainer.textContent || '').trim()
+        ) {
+          const textParent = caret.startContainer.parentElement;
+          if (
+            textParent &&
+            (target === textParent || textParent.contains(target))
+          ) {
+            return true;
+          }
+        }
+        return false;
       };
+      const xs = [
+        bodyRect.left + 8,
+        bodyRect.right - 8,
+        bodyRect.left + bodyRect.width / 2,
+      ];
+      for (let y = minY + 2; y <= maxY - 2; y += 4) {
+        const covered = lineRects.some(
+          rect => y >= rect.top - 2 && y <= rect.bottom + 2
+        );
+        if (covered) continue;
+        for (const x of xs) {
+          if (!isBlocked(x, y)) {
+            return { x: x - bodyRect.left, y: y - bodyRect.top };
+          }
+        }
+      }
+      for (let y = minY + 2; y <= maxY - 2; y += 6) {
+        for (const x of xs) {
+          if (!isBlocked(x, y)) {
+            return { x: x - bodyRect.left, y: y - bodyRect.top };
+          }
+        }
+      }
+      return null;
+    });
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const point = await findPosition();
+    if (point) {
+      await body.click({ position: point });
+      return;
     }
-    return { x: Math.max(4, rect.width - 4), y: 4 };
-  });
-  await body.click({ position: point });
+    await page.waitForTimeout(100);
+  }
+  throw new Error('找不到可点击的歌词空白区域');
 }
 
 async function dispatchCoverSwipe(page: any, deltaY: number) {
@@ -192,10 +251,17 @@ test.describe('歌词页', () => {
     ).not.toBeEmpty();
     await expect(page.locator('.lyrics-page .more-button')).toBeHidden();
 
-    // 点击歌词区域的空白处返回封面态
+    // 歌词态控制栏默认隐藏：第一次点空白只显示控制栏，第二次才回封面
+    await clickBlankLyricsArea(page);
+    await expect(page.locator('.lyrics-page .lyric-controls')).toHaveClass(
+      /is-visible/
+    );
+    await expectPane(page, 'lyric');
     await clickBlankLyricsArea(page);
     await expectPane(page, 'cover');
     await expectStackedExclusive(page, 'cover');
+    // 等 Hero 动画结束再测封面拖拽，避免读到过渡中的封面位置
+    await expect(page.locator('.lyrics-hero')).toHaveCount(0);
 
     // 鼠标拖动超过阈值不应切换面板
     const cover = page.locator('.lyrics-page .left-side .cover');

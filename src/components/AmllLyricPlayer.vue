@@ -244,6 +244,8 @@ export default {
     enableBlur(enable) {
       // 拖动查看歌词期间模糊被临时挂起，松手后才按新的设置恢复
       this.player?.setEnableBlur(enable && !this.blurSuspended);
+      if (enable) this.startHoverBlurSync();
+      else this.stopHoverBlurSync();
     },
     enableScale(enable) {
       this.player?.setEnableScale(enable);
@@ -320,6 +322,8 @@ export default {
     this.manualScrolled = false;
     // 拖动歌词查看期间是否临时关闭了模糊
     this.blurSuspended = false;
+    // 触摸设备上同步内联 filter 的定时器，含义见 startHoverBlurSync
+    this.hoverBlurTimer = 0;
     // 鼠标离开歌词区域后等待自动回归的定时器
     this.mouseLeaveResumeTimer = 0;
     // 最后一次滚动输入之后等待自动回归的定时器
@@ -383,6 +387,8 @@ export default {
     else player.pause();
 
     if (!this.disabled) this.startFrameLoop();
+    // 触摸设备没有真正的 hover，启动内联 filter 同步，抵消 AMLL 的 hover 去模糊
+    this.startHoverBlurSync();
   },
   beforeDestroy() {
     const host = this.$refs.host;
@@ -393,6 +399,7 @@ export default {
     host.removeEventListener('mouseleave', this.handleHostMouseLeave);
     host.removeEventListener('touchend', this.handleScrollRelease);
     host.removeEventListener('touchcancel', this.handleScrollRelease);
+    this.stopHoverBlurSync();
     this.cleanupManualScroll();
     this.stopFrameLoop();
     this.restorePlayerTimeWrite();
@@ -406,14 +413,17 @@ export default {
     getCurrentTime() {
       return Math.max(0, Math.round(Number(this.timeSource()) || 0));
     },
-    /** 重新构建歌词视图，对齐方式一类的排版选项变更后需要调用 */
-    rebuildLayout() {
+    /**
+     * 重新构建歌词视图，对齐方式一类的排版选项变更后需要调用。
+     * holdFrames 指定重建后抑制行位移过渡的帧数，入场定位需要更长的窗口。
+     */
+    rebuildLayout(holdFrames = 3) {
       if (!this.player) return;
       this.player.rebuildLyricView(this.getCurrentTime());
       // 重建会重新定位全部歌词行，让紧随其后的 update 立刻写入播放进度变量
       this.playerTimePending = PLAYER_TIME_WRITE_INTERVAL - 1;
       // 重建会把所有歌词行重新放回页面，入位同样不能带过渡
-      this.holdLineTransitions(this.player, true);
+      this.holdLineTransitions(this.player, true, holdFrames);
       this.player.update(0);
     },
     startFrameLoop() {
@@ -477,7 +487,11 @@ export default {
         const eased = progress * progress * (3 - 2 * progress);
         player.scrollEngine.offset = tween.offset * (1 - eased);
         player.calcLayout('continuous-scroll');
-        if (progress >= 1) this.returnScroll = null;
+        if (progress >= 1) {
+          this.returnScroll = null;
+          // 已经回到当前播放行，恢复手动滚动期间关闭的模糊
+          this.setBlurSuspended(false);
+        }
       }
       // update 必须逐帧调用：滚动、窗口尺寸变化引起的排版都由它写进 DOM。
       // 暂停期间跳过它会让歌词列表不再响应拖动。
@@ -559,6 +573,56 @@ export default {
       this.playerSetProperty = null;
     },
     /**
+     * 触摸设备没有真正的 hover：AMLL 的 `.amll-lyric-player:hover` 规则会在
+     * 点按或拖动后继续命中，把所有歌词行的模糊强制去掉。这里把 AMLL 写入每行的
+     * 内联 filter 同步到 CSS 变量，样式层在 hover 命中时用同一值还原模糊。
+     */
+    startHoverBlurSync() {
+      if (this.hoverBlurTimer || !this.enableBlur || !this.player) return;
+      const media =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse), (hover: none)');
+      if (!media || !media.matches) return;
+      this.syncHoverBlurFilters();
+      this.hoverBlurTimer = window.setInterval(() => {
+        this.syncHoverBlurFilters();
+      }, 80);
+    },
+    stopHoverBlurSync() {
+      if (this.player) this.clearHoverBlurFilters();
+      if (!this.hoverBlurTimer) return;
+      clearInterval(this.hoverBlurTimer);
+      this.hoverBlurTimer = 0;
+    },
+    /** 把每行当前的内联 filter 写入自定义属性，供 hover 覆盖规则使用 */
+    syncHoverBlurFilters() {
+      if (!this.player || this.disabled) return;
+      const root = this.player.getElement();
+      if (!root) return;
+      const nodes = root.querySelectorAll(
+        '[class*="lyricLineWrapper"], [class*="lyricLine"]:not([class*="Wrapper"])'
+      );
+      for (const node of nodes) {
+        const value = node.style.filter || 'none';
+        if (node.style.getPropertyValue('--amll-line-filter') !== value) {
+          node.style.setProperty('--amll-line-filter', value);
+        }
+      }
+    },
+    /** 关闭模糊或销毁组件时移除自定义属性，避免 hover 规则还原出旧模糊 */
+    clearHoverBlurFilters() {
+      const root = this.player?.getElement?.();
+      if (!root) return;
+      const nodes = root.querySelectorAll(
+        '[class*="lyricLineWrapper"], [class*="lyricLine"]:not([class*="Wrapper"])'
+      );
+      for (const node of nodes) {
+        if (node.style.getPropertyValue('--amll-line-filter')) {
+          node.style.removeProperty('--amll-line-filter');
+        }
+      }
+    },
+    /**
      * 位置不该由样式表的过渡承担时，给容器写一份去掉 transform 的过渡列表。
      *
      * 两种情况需要这样做：
@@ -579,10 +643,11 @@ export default {
      *
      * @param {object} player AMLL 歌词播放器实例
      * @param {boolean} force 是否重新开始入位保护，用于整体重建这种一次定位全部歌词行的场合
+     * @param {number} frames 重新开始时保护的帧数，入场定位需要比普通重建更长
      */
-    holdLineTransitions(player, force = false) {
+    holdLineTransitions(player, force = false, frames = 3) {
       if (force) {
-        this.holdFrames = 3;
+        this.holdFrames = frames;
         // 整体重建会把旧的歌词行元素整批丢弃，集合里留下的引用再也回不来
         this.heldElements.clear();
       }
@@ -676,9 +741,12 @@ export default {
         SCROLL_IDLE_RESUME_DELAY_MS
       );
     },
-    /** 手指离开歌词区域，立即恢复未播放行的模糊 */
+    /**
+     * 手指离开歌词区域。手动滚动的浏览状态还没结束，先保持模糊关闭；
+     * 等自动归位回当前播放行后再恢复，避免用户还在翻阅其他歌词时就被模糊。
+     */
     handleScrollRelease() {
-      this.setBlurSuspended(false);
+      if (!this.manualScrolled) this.setBlurSuspended(false);
     },
     /**
      * 拖动歌词查看时临时关闭模糊，松手后恢复。
@@ -725,10 +793,16 @@ export default {
       this.clearScrollIdleResumeTimer();
       if (!this.manualScrolled) return;
       this.manualScrolled = false;
-      this.setBlurSuspended(false);
-      if (!this.player || this.lines.length === 0) return;
+      if (!this.player || this.lines.length === 0) {
+        this.setBlurSuspended(false);
+        return;
+      }
       // 用户滚了又滚回原位，没有可走的距离，不必重算排版
-      if (Math.abs(this.player.scrollEngine.offset) < 1) return;
+      if (Math.abs(this.player.scrollEngine.offset) < 1) {
+        this.setBlurSuspended(false);
+        return;
+      }
+      // 归位补间走完后才恢复模糊，见 handleFrame 与 cancelReturnScroll
       this.startReturnScroll();
     },
     /**
@@ -751,6 +825,7 @@ export default {
       if (!scrollEngine || !group) {
         this.player.resetScroll();
         this.player.calcLayout('playback-tick');
+        this.setBlurSuspended(false);
         return;
       }
       const startY = group.posY.getCurrentPosition();
@@ -758,7 +833,10 @@ export default {
       player.calcLayout('continuous-scroll');
       const endY = group.posY.getCurrentPosition();
       const startOffset = endY - startY;
-      if (Math.abs(startOffset) < 1) return;
+      if (Math.abs(startOffset) < 1) {
+        this.setBlurSuspended(false);
+        return;
+      }
       // 按反推出的偏移重写一次，起点与画面上的位置一致
       scrollEngine.offset = startOffset;
       player.calcLayout('continuous-scroll');
@@ -782,6 +860,8 @@ export default {
      */
     cancelReturnScroll() {
       this.returnScroll = null;
+      // 补间被新输入打断时也交还模糊状态，下一次触摸会按新的拖动重新关闭
+      this.setBlurSuspended(false);
     },
     /**
      * 清掉两个等待定时器并复位手动滚动标记。
@@ -864,6 +944,15 @@ export default {
     &[class*='disableSpring'] [class*='lyricLineWrapper'] {
       transition: opacity 0.4s ease, filter 0.4s ease,
         background-color 0.25s ease, transform 0.5s;
+    }
+  }
+
+  // 触摸设备上的 :hover 会粘在歌词区域，AMLL 自带规则会把 filter 强制改成
+  // unset；用同步过来的内联 filter 覆盖，拖动或点按后非当前行仍然模糊
+  @media (pointer: coarse), (hover: none) {
+    ::v-deep .amll-lyric-player:hover [class*='lyricLineWrapper'],
+    ::v-deep .amll-lyric-player:hover [class*='lyricLine'] {
+      filter: var(--amll-line-filter, unset) !important;
     }
   }
 }

@@ -449,7 +449,8 @@ export default {
     width: auto;
     aspect-ratio: 1 / 1;
     object-fit: cover;
-    border-radius: 5px;
+    // 与播放器胶囊、歌词页大封面使用同一套 0.75rem 圆角
+    border-radius: 0.75rem;
     box-shadow: 0 6px 8px -2px rgba(0, 0, 0, 0.16);
     cursor: pointer;
     user-select: none;
@@ -574,7 +575,8 @@ html[data-layout='compact'] .player {
   bottom: calc(var(--tabbar-height) + var(--safe-bottom) + 8px);
   flex-direction: column-reverse;
   justify-content: flex-start;
-  border-radius: 24px;
+  // 与封面、歌词页大封面统一为 0.75rem，不再使用单独的 24px 胶囊圆角
+  border-radius: 0.75rem;
   // 让封面等子元素贴合胶囊的圆角
   overflow: hidden;
   background-color: rgba(255, 255, 255, 0.72);
