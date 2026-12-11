@@ -208,6 +208,7 @@ export default {
       dynamic: 'Dynamic (High GPU usage)',
       meshGradient: 'Flowing gradient (High GPU usage)',
     },
+    amllEnableWordLevel: 'Word-by-word lyrics',
     amllEnableSpring: 'Use spring animation for lyrics',
     amllEnableBlur: 'Blur non-active lyric lines',
     amllEnableScale: 'Scale non-active lyric lines',

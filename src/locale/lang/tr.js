@@ -201,6 +201,7 @@ export default {
       dynamic: 'dinamik(Yüksek GPU kullanımı)',
       meshGradient: 'akışkan gradyan(Yüksek GPU kullanımı)',
     },
+    amllEnableWordLevel: 'Şarkı sözlerini kelime kelime göster',
     amllEnableSpring: 'Şarkı sözleri için yay animasyonu kullan',
     amllEnableBlur: 'Etkin olmayan şarkı sözü satırlarını bulanıklaştır',
     amllEnableScale: 'Etkin olmayan şarkı sözü satırlarını ölçekle',

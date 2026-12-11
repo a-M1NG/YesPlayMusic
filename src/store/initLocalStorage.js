@@ -25,6 +25,7 @@ let localStorage = {
     nyancatStyle: false,
     showLyricsTranslation: true,
     lyricsBackground: true,
+    amllEnableWordLevel: true,
     amllEnableSpring: true,
     amllEnableBlur: true,
     amllEnableScale: true,

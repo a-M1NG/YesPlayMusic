@@ -322,6 +322,7 @@ import { copyLyric } from '@/utils/lyrics';
 import {
   parseNeteaseLyric,
   filterNeteaseLyric,
+  collapseWordLevelLines,
   getLyricLineContent,
 } from '@/utils/amllLyrics';
 import ButtonIcon from '@/components/ButtonIcon.vue';
@@ -420,12 +421,16 @@ export default {
      *
      * AMLL 的歌词行同时带有翻译与音译字段，这里按页面上选择的类型只保留其中一种。
      * AMLL 要求歌词行传入后不得再修改，因此每次都生成新的对象。
+     * 关闭逐字歌词时先把每一行折叠成整句，播放器按非动态歌词整行渲染。
      */
     lyricToShow() {
       const showTranslation =
         this.lyricType === 'translation' && this.settings.showLyricsTranslation;
       const showRomanization = this.lyricType === 'romaPronunciation';
-      return this.lyric.map(line => ({
+      const lines = this.settings.amllEnableWordLevel
+        ? this.lyric
+        : collapseWordLevelLines(this.lyric);
+      return lines.map(line => ({
         ...line,
         translatedLyric: showTranslation ? line.translatedLyric : '',
         romanLyric: showRomanization ? line.romanLyric : '',

@@ -205,6 +205,7 @@ export default {
       dynamic: '動態（GPU 占用較高）',
       meshGradient: '流動漸層（GPU 占用較高）',
     },
+    amllEnableWordLevel: '逐字歌詞',
     amllEnableSpring: '歌詞使用彈簧動畫',
     amllEnableBlur: '模糊非目前歌詞行',
     amllEnableScale: '縮放非目前歌詞行',

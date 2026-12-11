@@ -271,6 +271,22 @@
       </div>
       <div class="item">
         <div class="left">
+          <div class="title"> {{ $t('settings.amllEnableWordLevel') }} </div>
+        </div>
+        <div class="right">
+          <div class="toggle">
+            <input
+              id="amll-enable-word-level"
+              v-model="amllEnableWordLevel"
+              type="checkbox"
+              name="amll-enable-word-level"
+            />
+            <label for="amll-enable-word-level"></label>
+          </div>
+        </div>
+      </div>
+      <div class="item">
+        <div class="left">
           <div class="title"> {{ $t('settings.amllEnableSpring') }} </div>
         </div>
         <div class="right">
@@ -1236,6 +1252,17 @@ export default {
       set(value) {
         this.$store.commit('updateSettings', {
           key: 'lyricsBackground',
+          value,
+        });
+      },
+    },
+    amllEnableWordLevel: {
+      get() {
+        return this.settings.amllEnableWordLevel;
+      },
+      set(value) {
+        this.$store.commit('updateSettings', {
+          key: 'amllEnableWordLevel',
           value,
         });
       },

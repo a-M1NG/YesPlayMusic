@@ -207,6 +207,7 @@ export default {
       dynamic: '动态（GPU 占用较高）',
       meshGradient: '流动渐变（GPU 占用较高）',
     },
+    amllEnableWordLevel: '逐字歌词',
     amllEnableSpring: '歌词使用弹簧动画',
     amllEnableBlur: '模糊非当前歌词行',
     amllEnableScale: '缩放非当前歌词行',
