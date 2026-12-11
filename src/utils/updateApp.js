@@ -33,6 +33,7 @@ const updateSetting = () => {
 const updateData = () => {
   const parsedData = JSON.parse(localStorage.getItem('data'));
   const data = {
+    ...initLocalStorage.data,
     ...parsedData,
   };
   localStorage.setItem('data', JSON.stringify(data));

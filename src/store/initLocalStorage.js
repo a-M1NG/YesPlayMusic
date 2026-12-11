@@ -56,6 +56,7 @@ let localStorage = {
     likedSongPlaylistID: 0,
     lastRefreshCookieDate: 0,
     loginMode: null,
+    libraryPlaylistFilter: 'all',
   },
 };
 
