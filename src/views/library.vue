@@ -217,7 +217,7 @@
 import { mapActions, mapMutations, mapState } from 'vuex';
 import { randomNum, dailyTask } from '@/utils/common';
 import { isAccountLoggedIn } from '@/utils/auth';
-import { uploadSong } from '@/api/user';
+import { userRecentPlaylists, uploadSong } from '@/api/user';
 import { getLyric } from '@/api/track';
 import NProgress from 'nprogress';
 import locale from '@/locale';
@@ -248,6 +248,8 @@ export default {
       lyric: undefined,
       currentTab: 'playlists',
       playHistoryMode: 'week',
+      // 最近播放的歌单，键为歌单 id，值为播放时间的毫秒时间戳
+      recentPlaylistTimes: {},
     };
   },
   computed: {
@@ -284,12 +286,18 @@ export default {
     filterPlaylists() {
       const playlists = this.liked.playlists.slice(1);
       const userId = this.data.user.userId;
+      let filtered = playlists;
       if (this.playlistFilter === 'mine') {
-        return playlists.filter(p => p.creator.userId === userId);
+        filtered = playlists.filter(p => p.creator.userId === userId);
       } else if (this.playlistFilter === 'liked') {
-        return playlists.filter(p => p.creator.userId !== userId);
+        filtered = playlists.filter(p => p.creator.userId !== userId);
       }
-      return playlists;
+      // 近期播放过的歌单排在前面，没有播放记录的歌单保持接口原有顺序
+      const recentPlaylistTimes = this.recentPlaylistTimes;
+      return [...filtered].sort(
+        (a, b) =>
+          (recentPlaylistTimes[b.id] || 0) - (recentPlaylistTimes[a.id] || 0)
+      );
     },
     playHistoryList() {
       if (this.show && this.playHistoryMode === 'week') {
@@ -330,11 +338,34 @@ export default {
       }
       this.$store.dispatch('fetchLikedSongs');
       this.$store.dispatch('fetchLikedPlaylist');
+      this.fetchRecentPlaylistTimes();
       this.$store.dispatch('fetchLikedAlbums');
       this.$store.dispatch('fetchLikedArtists');
       this.$store.dispatch('fetchLikedMVs');
       this.$store.dispatch('fetchCloudDisk');
       this.$store.dispatch('fetchPlayHistory');
+    },
+    /**
+     * 读取最近播放的歌单，用于把库页歌单按播放时间排序。
+     *
+     * 接口返回 body.data.list，每行形如
+     * { resourceId, playTime, resourceType, data }，playTime 是毫秒时间戳。
+     */
+    fetchRecentPlaylistTimes() {
+      if (!isAccountLoggedIn()) return;
+      userRecentPlaylists({ limit: 1000 }).then(response => {
+        const rows = Array.isArray(response?.data?.list)
+          ? response.data.list
+          : [];
+        const recentPlaylistTimes = {};
+        for (const row of rows) {
+          const id = row?.data?.id ?? row?.resourceId;
+          const playTime = Number(row?.playTime);
+          if (!id || !Number.isFinite(playTime) || playTime <= 0) continue;
+          recentPlaylistTimes[id] = playTime;
+        }
+        this.recentPlaylistTimes = recentPlaylistTimes;
+      });
     },
     playLikedSongs() {
       this.$store.state.player.playPlaylistByID(
