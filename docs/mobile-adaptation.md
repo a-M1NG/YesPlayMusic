@@ -4,7 +4,7 @@
 
 ## 布局体系
 
-布局由可用空间驱动，不按设备型号划分尺寸档位。三层结构：
+设备类别决定适用的交互方式，窗口可用空间决定导航与歌词布局。
 
 ### 内在布局
 
@@ -17,24 +17,21 @@
 - `CoverRow`：`countColumns(容器宽度, 8.25rem * 根字号, columnNumber, 列间距)`，结果写入根元素的 `--cover-cols`，`columnNumber` 只作为上限。
 - `TrackList`：`min(columnNumber, visibleTrackColumns(容器宽度, 根字号))`，结果写入根元素的 `data-columns`，`TrackListItem` 据此隐藏次要列。
 
-### 语义切换
+### 设备与窗口
 
-只有两个切换点，集中在 `src/utils/layout.js` 的 `LAYOUT_THRESHOLDS`，数值由控件实测总宽推导：
+`src/utils/viewportPolicy.js` 是首屏脚本和运行时共用的判定函数。Vue CLI 将它写入页面，`src/utils/layout.js` 负责后续尺寸、指针类型和安全区变化。`src/mixins/viewport.js` 把结果提供给 Vue 组件。
 
-| 常量 | 取值（16px 根字号） | 推导依据 |
+Android 的 `MainActivity` 在页面加载和配置变化时同步 `smallestScreenWidthDp`。从 600 dp 起按平板处理。浏览器使用屏幕短边与触摸能力，也识别采用桌面标识的 iPad。接入鼠标后仍采用原生上报的设备尺寸。页面根元素保存 `data-device`、`data-orientation`、`data-layout` 和 `data-lyrics`。
+
+| 使用场景 | 导航 | 歌词页 |
 | --- | --- | --- |
-| `compactBelow` | 832px | 播放器完整控件（封面、曲名、三组按钮、音量条、歌词按钮）总宽约 790px 加两侧留白 |
-| `splitMinWidth` | 864px | 左侧封面与控制在 480px 高时所需宽度，加右侧歌词最小可读宽度 |
-| `splitMinHeight` | 480px | 封面与播放控制纵向排布的最小高度 |
+| 手机竖屏 | 紧凑 | 大封面在上、播放控制在下，点击切换歌词 |
+| 手机横屏 | 紧凑 | 封面在左、控制在右，歌词仍为独立面板 |
+| 平板竖屏 | 紧凑 | 大封面和独立歌词面板 |
+| 平板横屏 | 空间充足时使用顶部导航 | 左侧封面与控制，右侧歌词。窄分屏回到独立面板 |
+| 桌面 | 按可用空间决定 | 保留原有分栏与小窗口切换 |
 
-`computeLayout` 返回 `{ mode: 'compact' | 'regular', lyrics: 'stacked' | 'split' }`：
-
-```
-compact = 宽度 < compactBelow * (根字号 / 16) 或 高度 < splitMinHeight * (根字号 / 16)
-split   = 宽度 >= splitMinWidth * (根字号 / 16) 且 高度 >= splitMinHeight * (根字号 / 16)
-```
-
-结果写入 `document.documentElement.dataset.layout` 与 `dataset.lyrics`，样式只读取这两个属性。首屏初值由 `public/index.html` 的内联脚本在样式加载前写入，避免闪烁。
+尺寸阈值集中在 `src/utils/viewportLimits.js`。16 px 根字号下，常规导航需要 832 × 480，桌面分栏需要 864 × 480，平板横屏分栏需要 720 × 448。计算时扣除系统栏和挖孔区域，阈值随根字号缩放。旋转时取消过期的封面过渡，保留当前面板和播放位置。
 
 ### CSS 变量
 
@@ -64,7 +61,7 @@ split   = 宽度 >= splitMinWidth * (根字号 / 16) 且 高度 >= splitMinHeigh
 - `@media (pointer: coarse)`：触摸目标最小 2.75rem，隐藏自定义滚动条。
 - `@media (prefers-reduced-motion: reduce)`：关闭动画与过渡。
 
-项目内不再有按宽度切换的媒体查询。
+播放器按面板布局、设备类别和可用高度分配空间。
 
 ## 歌词页
 
@@ -99,18 +96,25 @@ split   = 宽度 >= splitMinWidth * (根字号 / 16) 且 高度 >= splitMinHeigh
 - 飞行段封面之外的内容交叉淡化：目标面板先隐藏，Hero 起飞时目标面板元素淡入、来源面板元素淡出，避免面板切换硬切；封面图像与缩略图通过 `visibility` 隐藏，不参与透明度变化，投影单独做透明度过渡。
 - 飞行段两个面板用绝对定位重叠，`top` 与 `height` 显式按 `--safe-top` 扣除状态栏，否则顶栏会顶进状态栏；`left-side` 的基础 `transition: all` 在飞行期间与落位后 600ms 内关闭，避免绝对定位切回普通流时高度被动画成一次上移再落回。
 - 大封面的投影：收缩到歌词时在飞行段从 1 淡到 0；展开落位后从 0 淡到 1（320ms），两个方向都不会生硬出现或消失。
-- 时长 420ms，缓动 `cubic-bezier(0.32, 0.72, 0, 1)`，不带过冲；圆角按缩放比补偿，视觉半径从 12px 过渡到 8px。
+- 时长 420ms，缓动 `cubic-bezier(0.32, 0.72, 0, 1)`，不带过冲；读取两个端点的真实圆角，并依据缩放比补偿半径。
 - 结束以 `transitionend` 为准，移除图层的同一帧目标立即显示；动画期间用 `visibility` 隐藏真实封面，避免 `opacity` 淡入造成的交接闪烁。
 - `prefers-reduced-motion: reduce` 下跳过动画直接切换。
 
-### 渲染参数
+### 封面与歌词交互
 
-- 面板切换使用 `v-show`，保留 `AmllLyricPlayer` 实例。AMLL 在 `display:none` 时会把歌词行高度写成 0 并取消观察，销毁重建会丢失布局。
-- 移动端字号 `clamp(1.375rem, 6vw, 2.125rem)`，`fps` 取 30，`alignPosition` 取 0.42，触摸设备默认关闭非当前行的模糊。
-- 动态背景在触摸设备默认使用渐变，AMLL 背景渲染比例取 0.35。
-- 歌词态底部控制面板高度为视口 20%（`20dvh`），矮屏取 `9rem` 下限；播放行内循环与随机分别位于上一曲、下一曲两侧，播放按钮保持整行几何中心，个人 FM 下隐藏。
-- 封面面板播放控制行使用三列网格：左列循环、中列上一曲/播放/下一曲、右列随机与译/音切换，播放按钮始终位于整行几何中心。
-- 封面面板的三段宽度：封面 `min(92vw, 66vmin)` 最窄，曲目信息行 92% 居中，进度条占满整行；内容整体上移（下内边距加 10vh），封面与信息行、信息行与进度条、进度条与播放控制之间的间距分别加大。
+- 主播放行提供上一首、播放或暂停、下一首。下方提供循环、队列、随机播放。译文与音译切换在顶部，更多菜单可下载当前歌曲。播放队列入口进入 `/next`。
+- 390 × 844 手机竖屏的播放图标约 47 px，触控区域约 70 px，切歌图标约 34 px。1024 × 768 平板横屏的播放图标 56 px，触控区域 84 px。辅助按钮至少 48 × 48 px。矮屏优先留出操作区和系统安全区。
+- 移动端采用 AMLL 的局部遮罩时钟和弹簧休眠机制，常规模式目标 60 FPS，节能模式 30 FPS。触摸拖动时暂停模糊，自动归位后恢复。隐藏面板停止动画帧，切换回来保留原有入场保护和 420 ms 封面动画。
+- 歌词页纵向排列时，字号为设置值的 1.25 倍，范围为 1.75 至 4.5 rem。分栏使用设置值，触摸设备的歌词位置比例为 0.42。触摸设备沿用封面取色渐变背景。
+
+## Android 下载
+
+长按歌曲或打开歌单、专辑、封面页的更多菜单，可以将歌曲加入下载队列。导航栏显示下载进度，下载页可搜索、筛选、暂停、继续、重试、播放文件和打开所在目录。设置页可选择目录、音质、并发、速度、标签、封面与歌词格式。
+
+- 使用 `/song/download/url/v1` 获取允许下载的完整音频。匿名请求不携带账号信息，必要时按登录权限选择音质。仅有试听地址时跳过任务。
+- 队列使用 IndexedDB。内置 Node 服务复用桌面端下载引擎和标签处理线程。服务仅监听本机回环地址，下载接口校验来源及应用会话。临时目录位于应用私有的 `filesDir/downloads`。中断后依据文件标识和 Range 响应判断能否续传。
+- Android 10 及以上默认通过 MediaStore 写入 `Music/YesPlayMusic`。如果系统拒绝在音乐目录保存独立歌词，尝试使用 `Download/YesPlayMusic` 下的对应子目录。Android 6 到 9 首次下载会打开系统目录选择器。手动选定目录后使用系统提供的持久授权。
+- 下载完成后保存系统的 `content://` 地址。修复标签时保留原文件，并将修复版以新名称导出。清除记录保留已保存的歌曲。
 
 ## Android 构建
 
@@ -128,7 +132,7 @@ bash scripts/bootstrap.sh
 bash scripts/install-deps.sh
 ```
 
-构建：
+按下文的「依赖与兼容补丁」准备内置接口依赖后执行构建。`scripts/mobile-build.sh` 会检查接口模块，调用 `scripts/build-mobile-downloads.cjs` 生成服务和工作线程，再将页面同步给 Capacitor。默认启用 `VUE_APP_EMBEDDED_API=1`。
 
 ```sh
 bash scripts/mobile-build.sh
@@ -157,13 +161,31 @@ bash scripts/verify-apk.sh
 - `FALLBACK_DNS_SERVERS`：系统 DNS 不可达时，用公共 DNS 接管 `dns.lookup`，默认 `223.5.5.5,119.29.29.29`。
 - `API_CACHE_TTL_MS`：GET 响应缓存时长，默认 10 分钟。缓存键去掉 `timestamp` 与 `realIP`，因此页面里的 noCache 时间戳不会每次都打上游。启动时会预热首页与示例歌单的常用接口。
 
+## 离线验证
+
+从仓库根目录运行，无需登录。浏览器测试使用本地的生产构建和测试数据，生成的截图与控件位置记录保存在 `.dev/mobile-screens`。已有 Chromium 可通过 `CHROMIUM_PATH` 指定。
+
+```sh
+mkdir -p .dev/temp
+export TMPDIR="$PWD/.dev/temp"
+node tools/amll/ensure-core-patch.cjs
+node scripts/build-mobile-downloads.cjs
+node --test tools/mobile/verify-devices.cjs tools/downloads/verify*.cjs tools/amll/verify-core.cjs
+node tools/amll/verify-controlled-player-time.mjs
+node tools/optimization/verify-lyrics-lifecycle.cjs
+VUE_APP_EMBEDDED_API=1 NODE_OPTIONS=--openssl-legacy-provider node_modules/.bin/vue-cli-service build --no-clean --dest .dev/mobile-ui
+node tools/mobile/verify-layout.cjs .dev/mobile-ui
+```
+
+`verify-layout.cjs` 检查 12 组尺寸，包括横竖屏切换、歌词焦点、封面过渡、队列入口和控件边界。`verify-mobile-platform.cjs` 使用内存模拟系统目录选择、媒体库和数据库，实际执行队列、Node 回环传输和音频处理。设备上的授权弹窗和文件管理器还需用对应 Android 系统验证。
+
 ## Playwright 测试
 
 ```sh
 bash -c 'source scripts/env.sh && yarn test:e2e'
 ```
 
-当前结果：40 个用例全部通过（14 个宽度扫描、6 个歌词页用例、6 个歌词页新增交互用例、6 个歌词页行为用例、旋转、根字号、结构切换、详情页与桌面截图回归）。
+联网用例覆盖页面交互、旋转、根字号、结构切换、详情页与桌面截图。可用 `yarn test:e2e --list` 查看完整列表。
 
 Chromium 在系统 DNS 故障时解析不了音乐 CDN 与音频域名，而播放器只在音频真正开始播放后启用，因此 `e2e/playwright.config.ts` 给浏览器加了 `--host-resolver-rules`，把 `*.music.126.net`、`*.music.163.com` 与 `music.163.com` 指到固定地址。系统 DNS 正常的环境可以去掉这个参数。
 
@@ -180,18 +202,18 @@ Chromium 在系统 DNS 故障时解析不了音乐 CDN 与音频域名，而播�
 - 歌词页行为：关闭后记住上次面板、封面三段宽度与行间距、入场歌词行位置稳定、触摸拖动期间不模糊且自动归位后恢复非当前行模糊。
 - 桌面截图回归：1440×900 与基线比对，`maxDiffPixelRatio` 为 0.02。
 
-测试不使用网络拦截与假数据。登录态页面（`/library`、`/daily/songs`、`/library/liked-songs`）需要真实账号，当前环境未覆盖。
+这些联网测试直接请求接口。登录态页面（`/library`、`/daily/songs`、`/library/liked-songs`）需要真实账号，当前环境未覆盖。
 
 ## 已知限制
 
-- 只提供 Android 工程。当前机器没有 macOS 与 Xcode，没有构建 iOS，Capacitor 工程结构兼容后续添加 iOS。
-- 真机只有 OPD2515（Android 17，arm64）一台，内置服务、播放、MediaSession 通知与全面屏适配都在该机验证过。`/dev/kvm` 对当前用户不可用，模拟器只能软件渲染。
+- 当前仓库仅提供 Android 原生工程。
+- 此前的 OPD2515（Android 17，arm64）验证涵盖旧版内置服务、播放、MediaSession 通知与全面屏适配，新版下载与布局尚未在该机验证。`/dev/kvm` 对当前用户不可用，模拟器只能软件渲染。
 - 后台播放依赖前台服务，通知栏与锁屏控制走 MediaSession，没有引入 Media3。
 - 播放依赖上游音乐接口，上游偶尔返回 502 时歌词页与播放器用例需要重跑。
 
 ## 内置接口服务
 
-APK 可以选择在应用进程内运行网易云接口服务，不需要电脑常驻。
+APK 默认在应用进程内运行网易云接口服务和下载服务。
 
 实现方式：
 

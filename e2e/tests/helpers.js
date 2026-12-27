@@ -46,7 +46,9 @@ function readLayoutThresholds() {
     const pattern = new RegExp(name + '\\s*:\\s*([0-9.]+)\\s*\\*\\s*([0-9.]+)');
     const match = pattern.exec(source);
     if (!match) {
-      throw new Error('无法从 src/utils/viewportLimits.js 读取 ' + name + ' 的阈值');
+      throw new Error(
+        '无法从 src/utils/viewportLimits.js 读取 ' + name + ' 的阈值'
+      );
     }
     return Number(match[1]) * Number(match[2]);
   };
