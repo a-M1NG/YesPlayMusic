@@ -871,22 +871,29 @@ export default class {
   }
 
   pause() {
-    this._howler?.fade(this.volume, 0, PLAY_PAUSE_FADE_DURATION);
-
-    this._howler?.once('fade', () => {
-      this._howler?.pause();
+    const audio = this._howler;
+    if (!audio) return;
+    const finish = () => {
+      if (this._howler !== audio) return;
+      audio.pause();
       this._setPlaying(false);
       setTitle(null);
       this._pauseDiscordPresence(this._currentTrack);
-    });
+    };
+    // Howler 在两个音量相同时不会触发 fade 事件，零音量时直接暂停。
+    if (Number(this.volume) === 0) return finish();
+    audio.fade(this.volume, 0, PLAY_PAUSE_FADE_DURATION);
+    audio.once('fade', finish);
   }
   play() {
     if (this._howler?.playing()) return;
 
+    if (Number(this.volume) === 0) this._howler?.volume(0);
     this._howler?.play();
 
     this._howler?.once('play', () => {
-      this._howler?.fade(0, this.volume, PLAY_PAUSE_FADE_DURATION);
+      if (Number(this.volume) > 0)
+        this._howler?.fade(0, this.volume, PLAY_PAUSE_FADE_DURATION);
 
       // 播放时确保开启player.
       // 避免因"忘记设置"导致在播放时播放器不显示的Bug
