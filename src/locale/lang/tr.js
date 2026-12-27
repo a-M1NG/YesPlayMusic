@@ -99,6 +99,8 @@ export default {
   },
   player: {
     playMode: 'Çalma modu',
+    cycleMode: '{current}. {next} için dokunun.',
+    currentLine: 'Geçerli satıra dön',
     inOrder: 'Sırayla çal',
     dislike: 'Beğenme',
     like: 'Beğen',

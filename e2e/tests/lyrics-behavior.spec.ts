@@ -581,7 +581,7 @@ test.describe('歌词页布局', () => {
     await waitForLyricControlsSettled(page);
     await waitForTwoFrames(page);
 
-    // 循环/随机并入播放行后，单独的底部行不再存在
+    // 播放模式和队列入口位于同一排
     await expect(
       page.locator('.lyrics-page .lyric-controls-bottom')
     ).toHaveCount(0);
@@ -637,18 +637,18 @@ test.describe('歌词页布局', () => {
     expect(metrics.buttons.length, '普通播放时播放行应恰好 5 个按钮').toBe(5);
     const kinds = metrics.buttons.map(button => {
       if (button.id === 'lyric-play') return 'play';
-      if (button.icon.indexOf('shuffle') >= 0) return 'shuffle';
-      if (button.icon.indexOf('repeat') >= 0) return 'repeat';
+      if (button.icon.includes('play-in-order')) return 'mode';
+      if (button.icon.includes('list')) return 'queue';
       if (button.icon.indexOf('previous') >= 0) return 'previous';
       if (button.icon.indexOf('next') >= 0) return 'next';
       return 'unknown';
     });
-    expect(kinds, '按钮顺序应为循环、上一曲、播放、下一曲、随机').toEqual([
-      'repeat',
+    expect(kinds, '按钮顺序应为模式、上一曲、播放、下一曲、队列').toEqual([
+      'mode',
       'previous',
       'play',
       'next',
-      'shuffle',
+      'queue',
     ]);
 
     expect(
@@ -665,11 +665,11 @@ test.describe('歌词页布局', () => {
       '.lyric-controls 高度应约等于视口高度的 20%（±3px）'
     ).toBeLessThanOrEqual(3);
 
-    const repeat = metrics.buttons[0].rect;
-    const shuffle = metrics.buttons[4].rect;
+    const mode = metrics.buttons[0].rect;
+    const queue = metrics.buttons[4].rect;
     for (const [name, rect] of [
-      ['循环', repeat],
-      ['随机', shuffle],
+      ['模式', mode],
+      ['队列', queue],
     ] as const) {
       expect(rect.width, name + '按钮宽度应不小于 40px').toBeGreaterThanOrEqual(
         40

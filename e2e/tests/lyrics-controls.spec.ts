@@ -612,28 +612,31 @@ async function readIconHref(button: Locator) {
   });
 }
 
-/** 在播放行里按可见图标找到循环或随机按钮 */
-async function findBottomControlButton(page: Page, kind: 'repeat' | 'shuffle') {
-  const buttons = page.locator('.lyrics-page .lyric-controls-buttons button');
-  const index = await buttons.evaluateAll((elements, name) => {
-    const iconOf = (element: Element) => {
-      const icons = Array.from(element.querySelectorAll('svg'));
-      const icon =
-        icons.find(svg => getComputedStyle(svg).display !== 'none') || icons[0];
-      const use = icon ? icon.querySelector('use') : null;
-      if (!use) return '';
-      return use.getAttribute('xlink:href') || use.getAttribute('href') || '';
-    };
-    return elements.findIndex(element => {
-      if (element.getBoundingClientRect().width === 0) return false;
-      const marker = iconOf(element);
-      return name === 'repeat'
-        ? marker.indexOf('repeat') >= 0
-        : marker.indexOf('shuffle') >= 0;
-    });
-  }, kind);
-  expect(index, '播放行里应能找到 ' + kind + ' 按钮').toBeGreaterThanOrEqual(0);
-  return buttons.nth(index);
+async function assertModeCycle(
+  page: Page,
+  mode: Locator,
+  pane: 'cover' | 'lyric'
+) {
+  await expect(mode).toHaveAttribute('title', '顺序播放');
+  await expect(mode).not.toHaveAttribute('aria-haspopup', 'menu');
+  for (const [label, next, icon] of [
+    ['循环播放', '单曲循环', 'repeat'],
+    ['单曲循环', '随机播放', 'repeat-1'],
+    ['随机播放', '顺序播放', 'shuffle'],
+    ['顺序播放', '循环播放', 'play-in-order'],
+  ] as const) {
+    await mode.tap();
+    await expect(mode).toHaveAttribute('title', label);
+    await expect(mode).toHaveAttribute(
+      'aria-label',
+      new RegExp(label + '.*' + next)
+    );
+    await expect.poll(() => readIconHref(mode)).toBe('#icon-' + icon);
+    await expect(page.locator('.lyrics-page .menu:visible')).toHaveCount(0);
+    if (pane === 'cover')
+      await expect(mode.locator('.mode-caption')).toHaveText(label);
+    await expectPane(page, pane);
+  }
 }
 
 /** 安装逐帧采样器：记录 .lyrics-hero 是否可见、几何与 transform，以及目标元素状态 */
@@ -913,9 +916,9 @@ async function assertTouchMediaControls(page: Page, sizes: ControlSizes) {
       previous: findIconButton('previous'),
       play: row.querySelector('#play'),
       next: findIconButton('next'),
-      repeat: findIconButton('repeat'),
+      lyrics: row.querySelector('.tablet-lyrics'),
       queue: row.querySelector('.media-queue-button'),
-      shuffle: findIconButton('shuffle'),
+      mode: row.querySelector('.playback-mode'),
     };
     const missing = Object.entries(targets)
       .filter(([, element]) => !element)
@@ -956,9 +959,9 @@ async function assertTouchMediaControls(page: Page, sizes: ControlSizes) {
         measureButton(targets.next),
       ],
       secondRow: [
-        measureButton(targets.repeat),
+        measureButton(targets.lyrics),
+        measureButton(targets.mode),
         measureButton(targets.queue),
-        measureButton(targets.shuffle),
       ],
     };
   });
@@ -990,7 +993,9 @@ async function assertTouchMediaControls(page: Page, sizes: ControlSizes) {
 
   const [previous, play, next] = firstRow;
   expect(play.href).toMatch(/#icon-(play|pause)$/);
-  expect(secondRow[1].href).toContain('list');
+  expect(secondRow[0].href).toContain('tablet-lyrics');
+  expect(secondRow[1].href).toContain('play-in-order');
+  expect(secondRow[2].href).toContain('list');
   expect(firstRow[1].cy + play.height / 2).toBeLessThan(
     secondRow[1].cy - secondRow[1].height / 2
   );
@@ -1029,6 +1034,7 @@ async function assertTouchMediaControls(page: Page, sizes: ControlSizes) {
   expect(previous.height).toBeGreaterThan(48);
   expect(next.width, '下一曲按钮应大于原来的 48px').toBeGreaterThan(48);
   expect(next.height).toBeGreaterThan(48);
+  await assertModeCycle(page, mediaControls.locator('.playback-mode'), 'cover');
 }
 
 test.describe('桌面歌词页', () => {
@@ -1156,7 +1162,7 @@ test.describe('歌词页新增交互', () => {
     });
   });
 
-  test('平板竖屏两排控制键的实际触摸范围、图标尺寸和播放模式菜单', async ({
+  test('平板竖屏两排控制键的实际触摸范围、图标尺寸和播放模式轮换', async ({
     page,
   }) => {
     await enterLyricsPage(page, { viewport: { width: 640, height: 960 } });
@@ -1219,34 +1225,7 @@ test.describe('歌词页新增交互', () => {
       })
       .toEqual([32, 39]);
 
-    const mode = row.locator('.tablet-mode');
-    await expect(mode).toHaveAttribute('aria-haspopup', 'menu');
-    const menu = panel.locator('.more-menu-anchor .menu:visible');
-    const labels = ['顺序播放', '循环播放', '单曲循环', '随机播放'];
-    for (const [choice, icon, active] of [
-      ['循环播放', 'repeat', true],
-      ['单曲循环', 'repeat-1', true],
-      ['顺序播放', 'repeat', false],
-      ['随机播放', 'shuffle', true],
-      ['随机播放', 'repeat', false],
-    ] as const) {
-      await mode.tap();
-      await expect(menu).toBeVisible();
-      const items = menu.locator('.item');
-      await expect(items).toHaveCount(labels.length);
-      expect(
-        (await items.allTextContents()).map(s =>
-          s.replace(/^\s*✓?\s*/, '').trim()
-        )
-      ).toEqual(labels);
-      await items.filter({ hasText: choice }).tap();
-      await expect(menu).toBeHidden();
-      await expect.poll(() => readIconHref(mode)).toBe('#icon-' + icon);
-      await expect
-        .poll(() => mode.evaluate(b => b.classList.contains('active')))
-        .toBe(active);
-      await expectPane(page, 'cover');
-    }
+    await assertModeCycle(page, row.locator('.tablet-mode'), 'cover');
     await row.locator('.tablet-lyrics').tap();
     await expectPane(page, 'lyric');
     await waitForHeroIdle(page);
@@ -1302,7 +1281,7 @@ test.describe('歌词页新增交互', () => {
     ).toBeVisible();
   });
 
-  test('歌词态控制栏的循环与随机按钮交互', async ({ page }) => {
+  test('歌词态控制栏点按轮换播放模式并保留队列入口', async ({ page }) => {
     await enterLyricsPage(page);
     await switchToLyricPane(page);
     await waitForHeroIdle(page);
@@ -1312,7 +1291,7 @@ test.describe('歌词页新增交互', () => {
     await expect(controls).toHaveClass(/is-visible/);
     await waitForLyricControlsSettled(page);
     await waitForTwoFrames(page);
-    // 新布局把循环与随机并入播放行，单独的底部行不再存在
+    // 播放模式和队列入口位于同一排
     await expect(
       page.locator('.lyrics-page .lyric-controls-bottom')
     ).toHaveCount(0);
@@ -1365,28 +1344,13 @@ test.describe('歌词页新增交互', () => {
       metrics.play.height,
       '播放按钮高度应不小于 64px'
     ).toBeGreaterThanOrEqual(64);
-    const repeatButton = await findBottomControlButton(page, 'repeat');
-    const shuffleButton = await findBottomControlButton(page, 'shuffle');
-
     await ensureLyricControlsVisible(page);
-    await expect(repeatButton).not.toHaveClass(/active/);
-    await repeatButton.click();
-    await expect(repeatButton).toHaveClass(/active/);
-    await repeatButton.click();
-    await expect(repeatButton).toHaveClass(/active/);
-    await expect
-      .poll(() => readIconHref(repeatButton), {
-        message: '第二次点击循环按钮后图标应切换为 repeat-1',
-      })
-      .toContain('repeat-1');
-    await expect(repeatButton).toHaveAttribute('title', '单曲循环');
-
-    await ensureLyricControlsVisible(page);
-    await expect(shuffleButton).not.toHaveClass(/active/);
-    await shuffleButton.click();
-    await expect(shuffleButton).toHaveClass(/active/);
-    await shuffleButton.click();
-    await expect(shuffleButton).not.toHaveClass(/active/);
+    await assertModeCycle(page, controls.locator('.playback-mode'), 'lyric');
+    const queue = controls.locator('.lyric-controls-queue');
+    await expect(queue).toBeVisible();
+    await queue.tap();
+    await expect(page).toHaveURL(/\/next$/);
+    await expect(page.locator('.lyrics-page')).toBeHidden();
   });
 
   test('封面切歌词面板时 Hero 首帧出现且连续无回弹', async ({ page }) => {

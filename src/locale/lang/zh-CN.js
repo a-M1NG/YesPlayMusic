@@ -104,6 +104,8 @@ export default {
   },
   player: {
     playMode: '播放模式',
+    cycleMode: '当前为{current}，点按切换到{next}',
+    currentLine: '回到当前歌词',
     inOrder: '顺序播放',
     dislike: '不喜欢',
     like: '喜欢',

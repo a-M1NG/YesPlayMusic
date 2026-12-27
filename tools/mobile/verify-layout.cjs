@@ -88,6 +88,64 @@ function checkFonts(rows) {
   }
 }
 
+async function checkPlaybackMode(page, pane) {
+  const cover = pane === 'cover';
+  const mode = page.locator(
+    cover
+      ? '.lyrics-page .media-controls .playback-mode'
+      : '.lyrics-page .lyric-controls .playback-mode'
+  );
+  if (!cover)
+    await page.evaluate(() => window.fixture.lyrics.showLyricControls());
+  assert.equal(await mode.getAttribute('aria-haspopup'), null);
+  assert.equal(await mode.getAttribute('title'), '顺序播放');
+  for (const [label, next, icon, repeat, shuffle] of [
+    ['循环播放', '单曲循环', 'repeat', 'on', false],
+    ['单曲循环', '随机播放', 'repeat-1', 'one', false],
+    ['随机播放', '顺序播放', 'shuffle', 'off', true],
+    ['顺序播放', '循环播放', 'play-in-order', 'off', false],
+  ]) {
+    await mode.tap();
+    const state = await mode.evaluate(button => {
+      const { p, lyrics } = window.fixture;
+      const use = button.querySelector('svg use');
+      return {
+        pane: lyrics.mobilePane,
+        repeat: p.repeatMode,
+        shuffle: p.shuffle,
+        queue: p.list.slice(),
+        current: p.current,
+        title: button.title,
+        hint: button.getAttribute('aria-label'),
+        icon: use.getAttribute('xlink:href') || use.getAttribute('href'),
+        active: button.classList.contains('active'),
+      };
+    });
+    assert.equal(state.title, label);
+    assert.ok(
+      state.hint.includes(label) && state.hint.includes(next),
+      state.hint
+    );
+    assert.equal(state.icon, '#icon-' + icon);
+    assert.equal(state.active, shuffle || repeat !== 'off');
+    assert.deepEqual(
+      [state.pane, state.repeat, state.shuffle],
+      [pane, repeat, shuffle]
+    );
+    assert.equal(state.queue[state.current], 0, '模式切换必须保留当前歌曲');
+    assert.deepEqual(
+      state.queue.slice().sort((a, b) => a - b),
+      [0, 11, 22]
+    );
+    if (!shuffle) assert.deepEqual(state.queue, [11, 0, 22]);
+    assert.equal(await page.locator('.lyrics-page .menu:visible').count(), 0);
+    if (cover)
+      assert.equal(await mode.locator('.mode-caption').innerText(), label);
+  }
+  if (!cover)
+    await page.evaluate(() => window.fixture.lyrics.hideLyricControls());
+}
+
 async function checkPortrait(page, name, report, width) {
   const controls = page.locator(
     '.lyrics-page.tablet-portrait .left-side .controls'
@@ -193,32 +251,6 @@ async function checkPortrait(page, name, report, width) {
       return [href, Math.round(rect.width), Math.round(rect.height)];
     });
     assert.deepEqual(pause, ['#icon-tablet-pause', 32, 39]);
-    const menu = page.locator('.lyrics-page .more-menu-anchor .menu:visible');
-    const mode = media.locator('.tablet-mode');
-    for (const [label, repeat, shuffle] of [
-      ['循环播放', 'on', false],
-      ['单曲循环', 'one', false],
-      ['顺序播放', 'off', false],
-      ['随机播放', 'off', true],
-      ['随机播放', 'off', false],
-    ]) {
-      await mode.tap();
-      await menu.waitFor({ state: 'visible', timeout: 2500 });
-      assert.deepEqual(
-        (await menu.locator('.item').allTextContents()).map(s =>
-          s.replace(/^\s*✓?\s*/, '').trim()
-        ),
-        ['顺序播放', '循环播放', '单曲循环', '随机播放']
-      );
-      await menu.locator('.item').filter({ hasText: label }).tap();
-      await menu.waitFor({ state: 'hidden', timeout: 2500 });
-      const state = await page.evaluate(() => [
-        window.fixture.p.repeatMode,
-        window.fixture.p.shuffle,
-        window.fixture.lyrics.mobilePane,
-      ]);
-      assert.deepEqual(state, [repeat, shuffle, 'cover'], name + ' ' + label);
-    }
   }
 }
 
@@ -442,6 +474,8 @@ async function run() {
             al: { id: 27, name: '远方的灯塔', picUrl: base + '/art' },
             ar: [{ id: 41, name: '林间旅行者' }],
           };
+          p.list = [11, 0, 22];
+          p.current = 1;
           p._enabled = true;
           p._progress = 67;
           p.seek = () => 67.55;
@@ -528,6 +562,8 @@ async function run() {
       const play = report.buttons.find(b => b[1] === '播放');
       if (tablet && !split) await checkPortrait(page, name, report, width);
       else assert.ok(play[3][2] >= 38, name + ' play glyph');
+      if ([390, 844, 640, 1024].includes(width))
+        await checkPlaybackMode(page, 'cover');
       const [x, y, w, h] = report.art;
       assert.ok(
         x >= 0 &&
@@ -637,6 +673,7 @@ async function run() {
           checkFonts(rows);
         }
         await page.screenshot({ path: path.join(out, name + '-lyrics.png') });
+        await checkPlaybackMode(page, 'lyric');
         await rotate(height, width);
         await checkLayout(tablet ? 'split' : 'stacked');
         assert.ok(await live(), name + ' lost active line after rotation');

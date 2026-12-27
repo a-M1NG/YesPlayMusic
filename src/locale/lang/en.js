@@ -103,6 +103,8 @@ export default {
   },
   player: {
     playMode: 'Playback mode',
+    cycleMode: '{current}. Tap to switch to {next}.',
+    currentLine: 'Return to current line',
     inOrder: 'Play in order',
     dislike: 'Dislike',
     like: 'Like',

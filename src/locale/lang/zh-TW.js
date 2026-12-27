@@ -100,6 +100,8 @@ export default {
   },
   player: {
     playMode: '播放模式',
+    cycleMode: '目前為{current}，點按切換到{next}',
+    currentLine: '回到目前歌詞',
     inOrder: '依序播放',
     dislike: '不喜歡',
     like: '喜歡',

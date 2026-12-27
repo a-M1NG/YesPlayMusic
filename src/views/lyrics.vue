@@ -217,7 +217,11 @@
                 }}</span
               >
             </div>
-            <div v-if="tabletPortrait" class="media-controls tablet-actions">
+            <div
+              v-if="mobilePlayback"
+              class="media-controls"
+              :class="tabletPortrait ? 'tablet-actions' : 'mobile-actions'"
+            >
               <button
                 class="primary-action media-previous-button"
                 :aria-label="
@@ -229,7 +233,11 @@
               >
                 <svg-icon
                   :icon-class="
-                    player.isPersonalFM ? 'thumbs-down' : 'tablet-previous'
+                    player.isPersonalFM
+                      ? 'thumbs-down'
+                      : tabletPortrait
+                      ? 'tablet-previous'
+                      : 'previous'
                   "
                 />
               </button>
@@ -243,40 +251,43 @@
                 @click.stop="playOrPause"
               >
                 <svg-icon
-                  :icon-class="player.playing ? 'tablet-pause' : 'tablet-play'"
+                  :icon-class="
+                    (tabletPortrait ? 'tablet-' : '') +
+                    (player.playing ? 'pause' : 'play')
+                  "
                 />
               </button>
               <button
                 class="primary-action media-next-button"
                 :aria-label="$t('player.next')"
                 @click.stop="playNextTrack"
-                ><svg-icon icon-class="tablet-next"
+                ><svg-icon
+                  :icon-class="tabletPortrait ? 'tablet-next' : 'next'"
               /></button>
               <button
                 class="secondary-action tablet-lyrics"
-                :aria-label="$t('settings.lyric')"
-                @click.stop="switchPane('lyric')"
+                :disabled="lyricsSplit && noLyric"
+                :aria-label="
+                  $t(lyricsSplit ? 'player.currentLine' : 'settings.lyric')
+                "
+                @click.stop="openMobileLyric"
                 ><svg-icon icon-class="tablet-lyrics"
               /></button>
               <button
-                class="secondary-action tablet-mode"
+                class="secondary-action tablet-mode playback-mode"
                 :disabled="player.isPersonalFM"
-                :class="{
-                  active: player.repeatMode !== 'off' || player.shuffle,
-                }"
-                :aria-label="$t('player.playMode')"
-                aria-haspopup="menu"
-                @click.stop="$refs.modeMenu.openMenu($event)"
+                :class="{ active: playbackModeIndex !== 0 }"
+                :aria-label="playbackModeHint"
+                :title="playbackModeLabel"
+                @click.stop="cyclePlaybackMode"
               >
-                <svg-icon
-                  :icon-class="
-                    player.shuffle
-                      ? 'shuffle'
-                      : player.repeatMode === 'one'
-                      ? 'repeat-1'
-                      : 'repeat'
-                  "
-                />
+                <svg-icon :icon-class="playbackModeIcon" />
+                <span
+                  v-if="!player.isPersonalFM"
+                  class="mode-caption"
+                  aria-hidden="true"
+                  >{{ playbackModeLabel }}</span
+                >
               </button>
               <button
                 class="secondary-action media-queue-button"
@@ -284,7 +295,8 @@
                 :aria-label="$t('player.nextUp')"
                 :title="$t('player.nextUp')"
                 @click.stop="goToNextTracksPage"
-                ><svg-icon icon-class="tablet-queue"
+                ><svg-icon
+                  :icon-class="tabletPortrait ? 'tablet-queue' : 'list'"
               /></button>
             </div>
             <div v-else class="media-controls">
@@ -518,6 +530,18 @@
           </div>
           <div class="lyric-controls-buttons">
             <button-icon
+              v-if="mobilePlayback"
+              class="lyric-controls-mode playback-mode"
+              :disabled="player.isPersonalFM"
+              :class="{ active: playbackModeIndex !== 0 }"
+              :aria-label="playbackModeHint"
+              :title="playbackModeLabel"
+              @click.native.stop="cyclePlaybackMode"
+            >
+              <svg-icon :icon-class="playbackModeIcon" />
+            </button-icon>
+            <button-icon
+              v-else
               v-show="!player.isPersonalFM"
               class="lyric-controls-repeat"
               :title="
@@ -565,6 +589,17 @@
               <svg-icon icon-class="next" />
             </button-icon>
             <button-icon
+              v-if="mobilePlayback"
+              class="lyric-controls-queue"
+              :disabled="player.isPersonalFM"
+              :title="$t('player.nextUp')"
+              :aria-label="$t('player.nextUp')"
+              @click.native.stop="goToNextTracksPage"
+            >
+              <svg-icon icon-class="list" />
+            </button-icon>
+            <button-icon
+              v-else
               v-show="!player.isPersonalFM"
               class="lyric-controls-shuffle"
               :title="$t('player.shuffle')"
@@ -644,24 +679,6 @@
       >
       <!-- 零尺寸锚点：ContextMenu 的根节点铺满父级，不能让它参与歌词页的布局 -->
       <div class="more-menu-anchor">
-        <ContextMenu v-if="tabletPortrait" ref="modeMenu">
-          <div class="item" @click="chooseRepeat('off')"
-            >{{ player.repeatMode === 'off' ? '✓ ' : ''
-            }}{{ $t('player.inOrder') }}</div
-          >
-          <div class="item" @click="chooseRepeat('on')"
-            >{{ player.repeatMode === 'on' ? '✓ ' : ''
-            }}{{ $t('player.repeat') }}</div
-          >
-          <div class="item" @click="chooseRepeat('one')"
-            >{{ player.repeatMode === 'one' ? '✓ ' : ''
-            }}{{ $t('player.repeatTrack') }}</div
-          >
-          <hr />
-          <div class="item" @click="switchShuffle"
-            >{{ player.shuffle ? '✓ ' : '' }}{{ $t('player.shuffle') }}</div
-          >
-        </ContextMenu>
         <ContextMenu ref="moreMenu">
           <div
             v-if="
@@ -751,6 +768,14 @@ const HERO_EASING = 'cubic-bezier(0.32, 0.72, 0, 1)';
 const HERO_COVER_RADIUS = 12;
 const HERO_THUMBNAIL_RADIUS = 8;
 
+// 移动端用一个按钮切换互斥模式，桌面端仍然独立设置循环和随机。
+const PLAYBACK_MODES = [
+  { label: 'inOrder', icon: 'play-in-order', repeat: 'off', shuffle: false },
+  { label: 'repeat', icon: 'repeat', repeat: 'on', shuffle: false },
+  { label: 'repeatTrack', icon: 'repeat-1', repeat: 'one', shuffle: false },
+  { label: 'shuffle', icon: 'shuffle', repeat: 'off', shuffle: true },
+];
+
 const electron =
   process.env.IS_ELECTRON === true ? window.require('electron') : null;
 const ipcRenderer = electron?.ipcRenderer || null;
@@ -815,6 +840,32 @@ export default {
     ...mapState(['player', 'settings', 'showLyrics']),
     tabletPortrait() {
       return this.isTablet && !this.isLandscape && !this.lyricsSplit;
+    },
+    mobilePlayback() {
+      return this.isPhone || this.isTablet;
+    },
+    playbackModeIndex() {
+      // 读取播放器的实际状态，旋转、重新进入和恢复上次播放时无需另存选项。
+      if (this.player.shuffle) return 3;
+      if (this.player.repeatMode === 'one') return 2;
+      return this.player.repeatMode === 'on' ? 1 : 0;
+    },
+    playbackModeIcon() {
+      return PLAYBACK_MODES[this.playbackModeIndex].icon;
+    },
+    playbackModeLabel() {
+      return this.$t('player.' + PLAYBACK_MODES[this.playbackModeIndex].label);
+    },
+    nextPlaybackMode() {
+      return PLAYBACK_MODES[
+        (this.playbackModeIndex + 1) % PLAYBACK_MODES.length
+      ];
+    },
+    playbackModeHint() {
+      return this.$t('player.cycleMode', {
+        current: this.playbackModeLabel,
+        next: this.$t('player.' + this.nextPlaybackMode.label),
+      });
     },
     canDownloadTrack() {
       return (
@@ -1884,8 +1935,18 @@ export default {
     moveToFMTrash() {
       this.player.moveToFMTrash();
     },
-    chooseRepeat(mode) {
-      this.player.repeatMode = mode;
+    openMobileLyric() {
+      if (this.lyricsSplit) this.$refs.amllLyricPlayer?.resumeAutoAlign();
+      else this.switchPane('lyric');
+    },
+    cyclePlaybackMode() {
+      if (this.player.isPersonalFM) return;
+      const next = this.nextPlaybackMode;
+      this.player.repeatMode = next.repeat;
+      // 仅进出随机模式时触发播放器的队列重排和当前歌曲索引同步。
+      if (this.player.shuffle !== next.shuffle)
+        this.player.shuffle = next.shuffle;
+      this.resetControlsAutoHide();
     },
     switchRepeatMode() {
       this.player.switchRepeatMode();
@@ -2643,6 +2704,8 @@ export default {
       opacity: 0.88;
     }
 
+    .lyric-controls-mode,
+    .lyric-controls-queue,
     .lyric-controls-repeat,
     .lyric-controls-shuffle {
       min-width: 2.75rem;
@@ -2679,6 +2742,21 @@ export default {
 // AMLL 动态背景是画布，同样不接收点击
 .lyrics-page ::v-deep .amll-background-host {
   pointer-events: none;
+}
+
+.media-controls .playback-mode {
+  position: relative;
+  .mode-caption {
+    position: absolute;
+    top: calc(50% + 13px);
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 12px;
+    pointer-events: none;
+  }
 }
 
 // 大图和播放控制共享一条中心线，手机横屏改为封面与控制左右排列。
@@ -2797,6 +2875,60 @@ export default {
       }
       .media-next-button {
         grid-area: 1/3;
+      }
+      &.mobile-actions {
+        button {
+          display: grid;
+          place-items: center;
+          padding: 0;
+          color: inherit;
+          border-radius: 12px;
+          transition: transform 0.16s;
+          touch-action: manipulation;
+          &:active {
+            transform: scale(0.92);
+          }
+          &:disabled {
+            opacity: 0.35;
+          }
+        }
+        .primary-action {
+          width: var(--tap);
+          height: var(--tap);
+          .svg-icon {
+            width: var(--skip-size);
+            height: var(--skip-size);
+            opacity: 0.95;
+          }
+        }
+        #play {
+          width: var(--play-tap);
+          height: var(--play-tap);
+          .svg-icon {
+            width: var(--play-size);
+            height: var(--play-size);
+            opacity: 1;
+          }
+        }
+        .secondary-action {
+          width: var(--aux-tap);
+          height: var(--aux-tap);
+          opacity: 0.73;
+          .svg-icon {
+            width: var(--aux-size);
+            height: var(--aux-size);
+            opacity: 1;
+          }
+          &.active {
+            opacity: 1;
+          }
+        }
+        .media-queue-button {
+          grid-column: 3;
+        }
+        .mode-caption {
+          top: calc(50% + var(--aux-size) / 2 + 1px);
+        }
       }
       .media-side-left .button-icon {
         grid-area: 2/1;
