@@ -148,6 +148,123 @@ async function checkPortrait(page, name, report, width) {
   }
 }
 
+// 在切换前记录起点，持续到交接后的第一帧。图层常驻时必须检查实际显示状态。
+async function captureHero(page, selector, pane) {
+  await page.evaluate(targetPane => {
+    const root = document.querySelector('.lyrics-page');
+    const art = root.querySelector('.cover-container');
+    const shadow = art.querySelector('.shadow');
+    const thumb = root.querySelector('.lyric-topbar-cover');
+    const source = targetPane === 'lyric' ? art : thumb;
+    const target = targetPane === 'lyric' ? thumb : art;
+    const measure = el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      const base = parseFloat(style.width);
+      // 单独验证 transform 后的视觉半径。CSS 半径与 scale 分别插值时，中途会过冲。
+      const radius = Math.min(
+        width / 2,
+        (parseFloat(style.borderTopLeftRadius) * width) / base
+      );
+      return {
+        x,
+        y,
+        width,
+        height,
+        radius,
+        base,
+        visible:
+          width > 0 &&
+          height > 0 &&
+          style.visibility === 'visible' &&
+          Number(style.opacity) > 0,
+      };
+    };
+    const record = { pane: targetPane, source: measure(source), frames: [] };
+    window.fixture.heroProbe = record;
+    const sample = time => {
+      const hero = root.querySelector('.lyrics-hero');
+      if (root.classList.contains('hero-running')) {
+        const img = hero?.querySelector('img');
+        record.frames.push({
+          time,
+          box: hero && measure(hero),
+          imageWidth: img?.offsetWidth,
+          imageReady: Boolean(img?.complete && img.naturalWidth),
+          coverHidden: getComputedStyle(art).visibility === 'hidden',
+          shadowHidden: getComputedStyle(shadow).visibility === 'hidden',
+          thumbHidden: getComputedStyle(thumb).visibility === 'hidden',
+        });
+      } else if (root.dataset.pane === targetPane) {
+        record.target = measure(target);
+        record.heroHidden = !!hero && getComputedStyle(hero).display === 'none';
+        return;
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  }, pane);
+  await page.locator(selector).tap();
+  await page.waitForFunction(() => !!window.fixture.heroProbe.target, null, {
+    timeout: 4000,
+  });
+  return page.evaluate(() => window.fixture.heroProbe);
+}
+
+function checkHero({ pane, source, target, frames, heroHidden }) {
+  const label = '640x960 Hero → ' + pane;
+  const fullSize = Math.max(source.width, target.width);
+  assert.ok(
+    source.visible && target.visible,
+    label + ' 交接前后真实封面应可见'
+  );
+  assert.ok(frames.length > 3, label + ' 缺少过渡帧');
+  assert.ok(
+    frames.every(frame => frame.box?.visible),
+    label + ' 飞行图层出现空帧'
+  );
+  const middle = frames.filter(({ box }) => {
+    const progress = (box.width - source.width) / (target.width - source.width);
+    return progress > 0.05 && progress < 0.95;
+  });
+  assert.ok(middle.length >= 2, label + ' 未采到足够的中间帧');
+  const minRadius = Math.min(source.radius, target.radius);
+  const maxRadius = Math.max(source.radius, target.radius);
+  for (const { box, imageWidth } of middle) {
+    assert.ok(
+      Math.abs(box.base - fullSize) <= 1 &&
+        Math.abs(imageWidth - fullSize) <= 1,
+      label +
+        ' 应使用大封面尺寸绘制，实际图层与图片宽度 ' +
+        box.base +
+        ' / ' +
+        imageWidth
+    );
+  }
+  for (const { box } of frames) {
+    assert.ok(
+      box.radius >= minRadius - 1 && box.radius <= maxRadius + 1,
+      label + ' 视觉圆角异常 ' + box.radius.toFixed(2) + 'px'
+    );
+  }
+  assert.ok(
+    frames.every(f => f.coverHidden && f.shadowHidden && f.thumbHidden),
+    label + ' 原位置的封面或投影仍然可见'
+  );
+  assert.ok(
+    frames.every(f => f.imageReady),
+    label + ' 飞行中图片尚未就绪'
+  );
+  assert.ok(heroHidden, label + ' 交接完成后应隐藏常驻图层');
+  const last = frames[frames.length - 1].box;
+  for (const key of ['x', 'y', 'width', 'height']) {
+    assert.ok(
+      Math.abs(last[key] - target[key]) <= 3,
+      label + ' 落位时 ' + key + ' 跳变'
+    );
+  }
+}
+
 async function run() {
   assert.ok(
     fs.existsSync(path.join(site, 'index.html')),
@@ -378,13 +495,16 @@ async function run() {
           );
           await page.waitForTimeout(220);
         };
-        await page
-          .locator(
-            width === 640
-              ? '.lyrics-page .tablet-actions .tablet-lyrics'
-              : '.lyrics-page .left-side .cover-container'
-          )
-          .tap();
+        const shrink =
+          width === 640
+            ? await captureHero(
+                page,
+                '.lyrics-page .tablet-actions .tablet-lyrics',
+                'lyric'
+              )
+            : null;
+        if (!shrink)
+          await page.locator('.lyrics-page .left-side .cover-container').tap();
         await page.waitForFunction(
           () =>
             window.fixture.lyrics.mobilePane === 'lyric' &&
@@ -416,7 +536,15 @@ async function run() {
           await live(),
           name + ' lost active line returning to portrait'
         );
-        await page.locator('.lyric-topbar-cover').tap();
+        if (shrink) {
+          const grow = await captureHero(page, '.lyric-topbar-cover', 'cover');
+          fs.writeFileSync(
+            path.join(out, name + '-hero.json'),
+            JSON.stringify({ shrink, grow }, null, 2)
+          );
+          checkHero(shrink);
+          checkHero(grow);
+        } else await page.locator('.lyric-topbar-cover').tap();
         await page.waitForFunction(
           () =>
             window.fixture.lyrics.mobilePane === 'cover' &&
