@@ -904,31 +904,48 @@ async function main() {
       );
       const start = source.indexOf('  seek(time = null');
       const end = source.indexOf('  mute() {', start);
+      const syncStart = source.indexOf('  _syncProgress() {');
+      const syncEnd = source.indexOf('  _setIntervals() {', syncStart);
       const events = [];
+      const saved = [];
       const vm = new Function(
         'window',
         'isCreateMpris',
-        'return {' + source.slice(start, end) + '}'
-      )({ dispatchEvent: e => events.push(e.type) }, false);
+        'localStorage',
+        'return {' +
+          source.slice(syncStart, syncEnd) +
+          ',' +
+          source.slice(start, end) +
+          '}'
+      )({ dispatchEvent: e => events.push(e.type) }, false, {
+        setItem: (_, time) => saved.push(time),
+      });
       let finish;
+      let position = 8;
+      vm._progress = position;
       vm._howler = {
         once(type, fn) {
           assert.equal(type, 'seek');
           finish = fn;
         },
         seek() {
-          return 0;
+          return position;
         },
       };
       vm.seek(null, false);
       assert.equal(finish, undefined);
       vm.seek(0);
       assert.deepEqual(events, []);
+      assert.deepEqual(saved, []);
+      position = 0;
       finish();
+      assert.equal(vm._progress, 0);
+      assert.deepEqual(saved, [0]);
       assert.deepEqual(events, ['ypm-lyric-seek']);
       vm.seek(4);
       vm._howler = null;
       finish();
+      assert.deepEqual(saved, [0]);
       assert.equal(events.length, 1);
     }
   );
