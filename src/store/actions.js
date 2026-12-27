@@ -15,7 +15,9 @@ import {
 } from '@/api/user';
 
 export default {
-  showToast({ state, commit }, text) {
+  showToast({ state, commit }, message) {
+    const { text, route, label } =
+      typeof message === 'string' ? { text: message } : message || {};
     if (state.toast.timer !== null) {
       clearTimeout(state.toast.timer);
       commit('updateToast', { show: false, text: '', timer: null });
@@ -23,6 +25,8 @@ export default {
     commit('updateToast', {
       show: true,
       text,
+      route,
+      label,
       timer: setTimeout(() => {
         commit('updateToast', {
           show: false,

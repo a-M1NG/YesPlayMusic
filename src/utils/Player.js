@@ -498,7 +498,37 @@ export default class {
     const buffer = base642Buffer(retrieveSongInfo.url);
     return this._getAudioSourceBlobURL(buffer);
   }
+  playDownload(task) {
+    const track = {
+      id: task.trackId,
+      name: task.name,
+      dt: task.info.duration,
+      no: task.trackNo,
+      ar: (task.artists.length ? task.artists : ['Unknown']).map(name => ({
+        name,
+      })),
+      al: { id: task.albumId, name: task.album, picUrl: task.picUrl },
+      localFile: task.path,
+    };
+    if (this._currentTrack.name)
+      this._scrobble(this.currentTrack, this._howler?.seek());
+    this._isPersonalFM = false;
+    this.list = [track.id];
+    if (this.shuffle) this._shuffleTheList(track.id);
+    this.current = 0;
+    this._playlistSource = { type: 'url', id: '/downloads' };
+    this._currentTrack = track;
+    this._updateMediaSessionMetaData(track);
+    return this._replaceCurrentTrackAudio(track, true, false);
+  }
   _getAudioSource(track) {
+    if (process.env.IS_ELECTRON && track.localFile) {
+      return window
+        .require('fs')
+        .promises.readFile(track.localFile)
+        .then(bytes => this._getAudioSourceBlobURL(bytes))
+        .catch(() => null);
+    }
     return this._getAudioSourceFromCache(String(track.id))
       .then(source => {
         return source ?? this._getAudioSourceFromNetease(track);
@@ -515,7 +545,14 @@ export default class {
     if (autoplay && this._currentTrack.name) {
       this._scrobble(this.currentTrack, this._howler?.seek());
     }
-    return getTrackDetail(id).then(data => {
+    const local =
+      this.playlistSource.id === '/downloads' &&
+      this.currentTrackID === id &&
+      this.currentTrack.localFile;
+    const details = local
+      ? Promise.resolve({ songs: [this.currentTrack] })
+      : getTrackDetail(id);
+    return details.then(data => {
       const track = data.songs[0];
       this._currentTrack = track;
       this._updateMediaSessionMetaData(track);
@@ -537,18 +574,21 @@ export default class {
     ifUnplayableThen = UNPLAYABLE_CONDITION.PLAY_NEXT_TRACK
   ) {
     return this._getAudioSource(track).then(source => {
+      if (track.localFile && this.currentTrack.localFile !== track.localFile)
+        return false;
       if (source) {
         let replaced = false;
         if (track.id === this.currentTrackID) {
           this._playAudioSource(source, autoplay);
           replaced = true;
         }
-        if (isCacheNextTrack) {
+        if (isCacheNextTrack && !track.localFile) {
           this._cacheNextTrack();
         }
         return replaced;
       } else {
         store.dispatch('showToast', `无法播放 ${track.name}`);
+        if (track.localFile) return false;
         switch (ifUnplayableThen) {
           case UNPLAYABLE_CONDITION.PLAY_NEXT_TRACK:
             this._playNextTrack(this.isPersonalFM);

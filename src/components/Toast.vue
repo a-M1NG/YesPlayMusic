@@ -1,6 +1,13 @@
 <template>
   <transition name="fade">
-    <div v-show="toast.show" class="toast">{{ toast.text }}</div>
+    <div v-show="toast.show" class="toast" role="status">
+      {{ toast.text }}
+      <router-link
+        v-if="toast.route && toast.route !== $route.name"
+        :to="{ name: toast.route }"
+        >{{ toast.label }}</router-link
+      >
+    </div>
   </transition>
 </template>
 
@@ -17,6 +24,11 @@ export default {
 
 <style lang="scss" scoped>
 .toast {
+  a {
+    margin-left: 12px;
+    color: var(--color-primary);
+    font-weight: 600;
+  }
   position: fixed;
   bottom: 64px;
   left: 50%;
