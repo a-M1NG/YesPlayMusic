@@ -8,13 +8,11 @@ import {
   waitForTwoFrames,
 } from './helpers';
 
-// task-6：歌词页面板记忆、底栏新布局、封面面板三段宽度与间距、
-// 歌词入场行位置稳定、触摸拖动后的非当前行模糊恢复。
-// 全部用例走真实接口与真实页面流程，不拦截网络；数值按 lead 的最终合同断言。
+// 真实触摸布局下的面板记忆、封面与控制区尺寸、歌词入场及拖动后的模糊恢复。
 const VIEWPORT = { width: 390, height: 844 };
 const PLAYLIST_ID = 5278068783;
 
-test.use({ locale: 'zh-CN' });
+test.use({ locale: 'zh-CN', hasTouch: true, isMobile: true });
 
 type HeroSample = {
   t: number;
@@ -51,8 +49,8 @@ async function expectPane(page: Page, pane: 'cover' | 'lyric') {
   await expect(page.locator('.lyrics-page')).toHaveAttribute('data-pane', pane);
 }
 
-async function enterFromPlaylist(page: Page) {
-  await page.setViewportSize(VIEWPORT);
+async function enterFromPlaylist(page: Page, viewport = VIEWPORT) {
+  await page.setViewportSize(viewport);
   await openPlaylistById(page, PLAYLIST_ID);
   await playFirstTrack(page);
   await openLyricsPage(page);
@@ -682,8 +680,18 @@ test.describe('歌词页布局', () => {
     }
   });
 
-  test('封面面板视口比例封面、同宽信息列与底部辅助行', async ({ page }) => {
+  test('手机竖屏的封面和控制区共用中心线，辅助行保留底部空间', async ({
+    page,
+  }) => {
     await enterFromPlaylist(page);
+    await expect(page.locator('html')).toHaveAttribute('data-device', 'phone');
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-orientation',
+      'portrait'
+    );
+    await expect(page.locator('.lyrics-page')).not.toHaveClass(
+      /slide-up-enter-active/
+    );
     await waitForTwoFrames(page);
 
     const metrics = await page.evaluate(() => {
@@ -729,66 +737,86 @@ test.describe('歌词页布局', () => {
         queue: read(queue),
         slider: read(slider),
         elapsed: read(elapsed),
-        controlsMarginTop: Number.parseFloat(
-          getComputedStyle(controls).marginTop
-        ),
-        progressMarginTop: Number.parseFloat(
-          getComputedStyle(progress).marginTop
-        ),
+        controls: read(controls),
+        topPadding: parseFloat(getComputedStyle(leftSide).paddingTop),
+        bottomPadding: parseFloat(getComputedStyle(leftSide).paddingBottom),
       };
     });
 
-    const expectedCoverWidth = Math.min(
-      metrics.viewport.width * 0.92,
-      metrics.viewport.height * 0.32,
-      Math.min(metrics.viewport.width, metrics.viewport.height) * 0.72
+    const { width, height } = metrics.viewport;
+    const expectedCover = Math.min(
+      width * 0.82,
+      width - 32,
+      Math.max(140, height - 342),
+      height * 0.44
+    );
+    const expectedControls = Math.min(
+      width - 32,
+      Math.max(expectedCover, width * 0.85),
+      36 * 16
+    );
+    function near(actual: number, expected: number, message: string) {
+      expect(Math.abs(actual - expected), message).toBeLessThanOrEqual(1);
+    }
+    near(
+      metrics.cover.width,
+      expectedCover,
+      '封面宽度受视口宽高及控制区剩余空间约束'
+    );
+    near(metrics.cover.height, expectedCover, '封面保持正方形');
+    near(
+      metrics.cover.left + metrics.cover.width / 2,
+      width / 2,
+      '封面水平居中'
+    );
+    for (const [name, rect] of [
+      ['控制区', metrics.controls],
+      ['信息行', metrics.topPart],
+      ['进度条', metrics.progress],
+      ['播放行', metrics.media],
+    ] as const) {
+      near(rect.width, expectedControls, name + '宽度符合手机竖屏比例');
+      near(rect.left + rect.width / 2, width / 2, name + '中心与封面中心一致');
+    }
+    expect(metrics.topPart.width).toBeGreaterThan(metrics.cover.width);
+    expect(metrics.cover.top / height).toBeGreaterThanOrEqual(0.04);
+    expect(metrics.cover.top / height).toBeLessThanOrEqual(0.16);
+    near(
+      metrics.topPart.top - metrics.cover.bottom,
+      height * 0.05,
+      '封面与信息行的间距为 5vh'
+    );
+    near(
+      metrics.progress.top - metrics.topPart.bottom,
+      height * 0.02,
+      '信息行与进度条的间距为 2vh'
     );
     expect(
-      Math.abs(metrics.cover.width - expectedCoverWidth),
-      '封面宽度应为 min(92vw, 32vh, 72vmin)，允许 1px 以内的取整误差'
-    ).toBeLessThanOrEqual(1);
-    expect(
-      Math.abs(metrics.topPart.width - metrics.cover.width),
-      '信息行应与封面同宽'
-    ).toBeLessThanOrEqual(1);
-    expect(
-      Math.abs(metrics.progress.width - metrics.cover.width),
-      '进度条应与封面同宽'
-    ).toBeLessThanOrEqual(1);
-    expect(
-      Math.abs(metrics.topPart.left - metrics.cover.left),
-      '信息行左边缘应与封面左边缘对齐'
-    ).toBeLessThanOrEqual(1);
-    const coverTopRatio = metrics.cover.top / metrics.viewport.height;
-    expect(
-      coverTopRatio,
-      '封面顶边应位于视口高度的 4% 到 16% 之间'
-    ).toBeGreaterThanOrEqual(0.04);
-    expect(coverTopRatio).toBeLessThanOrEqual(0.16);
-    expect(
-      metrics.controlsMarginTop,
-      '封面与信息行之间应保留大间距'
-    ).toBeGreaterThanOrEqual(20);
-    expect(
-      metrics.progressMarginTop,
-      '.progress-bar margin-top 应不小于 15px'
-    ).toBeGreaterThanOrEqual(15);
-    expect(
       metrics.elapsed.top,
-      '播放时间应位于进度条下方'
+      '播放时间位于进度条下方'
     ).toBeGreaterThanOrEqual(metrics.slider.bottom);
-    expect(
+    near(
+      metrics.media.top - metrics.progress.bottom,
+      height * 0.04,
+      '进度条和播放控制之间保留 4vh'
+    );
+    near(
       metrics.queue.top - metrics.play.bottom,
-      '辅助行应与主播放行保持明显间距'
-    ).toBeGreaterThanOrEqual(30);
-    expect(
-      metrics.viewport.height - metrics.queue.bottom,
-      '辅助行应贴近底部安全区'
-    ).toBeLessThanOrEqual(48);
-    expect(
-      metrics.leftSide.bottom - metrics.media.bottom,
-      '媒体控制区应落在封面面板底部内边距内'
-    ).toBeLessThanOrEqual(40);
+      height * 0.035,
+      '辅助行与播放行相隔 3.5vh'
+    );
+    near(
+      metrics.queue.bottom,
+      metrics.media.bottom,
+      '队列按钮底边位于辅助行底部'
+    );
+    const above = metrics.cover.top - metrics.leftSide.top - metrics.topPadding;
+    const below =
+      metrics.leftSide.bottom - metrics.media.bottom - metrics.bottomPadding;
+    expect(above).toBeGreaterThanOrEqual(0);
+    expect(below).toBeGreaterThanOrEqual(0);
+    near(above, below, '内容在上下安全区内居中');
+    expect(height - metrics.queue.bottom).toBeLessThanOrEqual(height * 0.16);
   });
 
   test('封面面板直接子容器在四档手机宽度下无横向溢出', async ({ page }) => {
@@ -818,9 +846,12 @@ test.describe('歌词页布局', () => {
             scrollWidth: panel.scrollWidth,
             childWidth: child.getBoundingClientRect().width,
             expectedChildWidth: Math.min(
-              window.innerWidth * 0.92,
+              window.innerWidth * 0.85,
               contentWidth
             ),
+            coverWidth: panel
+              .querySelector('.cover-container')!
+              .getBoundingClientRect().width,
           };
         });
 
@@ -830,14 +861,25 @@ test.describe('歌词页布局', () => {
       ).toBeLessThanOrEqual(metrics.clientWidth + 1);
       expect(
         Math.abs(metrics.childWidth - metrics.expectedChildWidth),
-        width + 'px 视口下直接子容器应为 min(92vw, 100%)'
+        width + 'px 视口下控制区宽度应为 min(85vw, 100%)'
       ).toBeLessThanOrEqual(1);
+      expect(Math.abs(metrics.coverWidth - width * 0.82)).toBeLessThanOrEqual(
+        1
+      );
     }
   });
 
   test('平板竖屏封面随宽度放大并保持控制不重叠', async ({ page }) => {
-    await enterFromPlaylist(page);
-    await page.setViewportSize({ width: 640, height: 960 });
+    await enterFromPlaylist(page, { width: 640, height: 960 });
+    await expect(page.locator('html')).toHaveAttribute('data-device', 'tablet');
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-orientation',
+      'portrait'
+    );
+    await expect(page.locator('.lyrics-page')).toHaveClass(/tablet-portrait/);
+    await expect(page.locator('.lyrics-page')).not.toHaveClass(
+      /slide-up-enter-active/
+    );
     await expect(page.locator('html')).toHaveAttribute(
       'data-layout',
       'compact'
@@ -872,13 +914,19 @@ test.describe('歌词页布局', () => {
         };
       });
 
-    expect(
-      metrics.cover.width / metrics.viewport.width,
-      '平板封面宽度应约占视口宽度的 75% 到 90%'
-    ).toBeGreaterThanOrEqual(0.75);
-    expect(metrics.cover.width / metrics.viewport.width).toBeLessThanOrEqual(
-      0.9
+    const tabletCover = Math.min(
+      metrics.viewport.width * 0.76,
+      metrics.viewport.height * 0.52,
+      metrics.viewport.height - 431
     );
+    expect(
+      Math.abs(metrics.cover.width - tabletCover),
+      '平板竖屏封面符合可用空间限制'
+    ).toBeLessThanOrEqual(1);
+    expect(metrics.topPart.top).toBeGreaterThan(metrics.cover.bottom);
+    expect(metrics.progress.top).toBeGreaterThanOrEqual(metrics.topPart.bottom);
+    expect(metrics.queue.top).toBeGreaterThan(metrics.play.bottom);
+    expect(metrics.queue.bottom).toBeLessThanOrEqual(metrics.viewport.height);
     expect(
       Math.abs(metrics.topPart.width - metrics.cover.width)
     ).toBeLessThanOrEqual(1);
@@ -982,8 +1030,6 @@ test.describe('歌词入场稳定与 Hero 连续', () => {
 });
 
 test.describe('触摸设备歌词模糊恢复', () => {
-  test.use({ hasTouch: true, isMobile: true });
-
   test('触摸拖动结束后非当前行恢复 blur 滤镜', async ({ page, context }) => {
     await enterFromPlaylist(page);
     await switchToLyricPane(page);

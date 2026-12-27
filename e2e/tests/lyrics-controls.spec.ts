@@ -72,9 +72,9 @@ async function expectPane(page: Page, pane: 'cover' | 'lyric') {
  */
 async function enterLyricsPage(
   page: Page,
-  options: { fromHome?: boolean } = {}
+  options: { fromHome?: boolean; viewport?: typeof VIEWPORT } = {}
 ) {
-  await page.setViewportSize(VIEWPORT);
+  await page.setViewportSize(options.viewport ?? VIEWPORT);
   if (options.fromHome) await openHome(page);
   await openPlaylistById(page, PLAYLIST_ID);
   await playFirstTrack(page);
@@ -878,7 +878,198 @@ function assertHeroTimeline(
   ).toBeGreaterThanOrEqual(0.99);
 }
 
+// 每一对数字均为按钮触摸区域和内部 SVG 的边长，单位为 CSS 像素。
+type ControlSizes = {
+  play: [number, number];
+  skip: [number, number];
+  aux: [number, number];
+};
+async function assertTouchMediaControls(page: Page, sizes: ControlSizes) {
+  await expect(page.locator('.lyrics-page')).not.toHaveClass(
+    /slide-up-enter-active/
+  );
+  await waitForTwoFrames(page);
+  const mediaControls = page.locator('.lyrics-page .left-side .media-controls');
+  await expect(mediaControls).toBeVisible();
+  await expect(mediaControls.locator('.media-queue-button')).toBeVisible();
+
+  const measurement = await mediaControls.evaluate(row => {
+    const buttons = Array.from(row.querySelectorAll('button')).filter(
+      button => button.getBoundingClientRect().width > 0
+    );
+    const iconOf = (element: Element) => {
+      const icons = Array.from(element.querySelectorAll('svg'));
+      const icon =
+        icons.find(svg => getComputedStyle(svg).display !== 'none') || icons[0];
+      const use = icon ? icon.querySelector('use') : null;
+      return use
+        ? use.getAttribute('xlink:href') || use.getAttribute('href') || ''
+        : '';
+    };
+    const findIconButton = (name: string) =>
+      buttons.find(button => iconOf(button).indexOf(name) >= 0) || null;
+    const targets = {
+      previous: findIconButton('previous'),
+      play: row.querySelector('#play'),
+      next: findIconButton('next'),
+      repeat: findIconButton('repeat'),
+      queue: row.querySelector('.media-queue-button'),
+      shuffle: findIconButton('shuffle'),
+    };
+    const missing = Object.entries(targets)
+      .filter(([, element]) => !element)
+      .map(([name]) => name);
+    if (missing.length > 0) {
+      throw new Error('.media-controls 缺少按钮：' + missing.join(', '));
+    }
+    const read = (element: Element | null) => {
+      if (!element) throw new Error('无法读取不存在的按钮');
+      const rect = element.getBoundingClientRect();
+      return {
+        left: rect.left,
+        right: rect.right,
+        width: rect.width,
+        height: rect.height,
+        cx: rect.left + rect.width / 2,
+        cy: rect.top + rect.height / 2,
+      };
+    };
+    const measureButton = (button: Element | null) => {
+      if (!button) throw new Error('缺少播放控制按钮');
+      const icon = Array.from(button.querySelectorAll('svg')).find(
+        svg => svg.getBoundingClientRect().width > 0
+      );
+      if (!icon) throw new Error('按钮没有可见图标');
+      return { ...read(button), icon: read(icon), href: iconOf(button) };
+    };
+    const style = getComputedStyle(row);
+    return {
+      visibleButtons: buttons.length,
+      display: style.display,
+      columns: style.gridTemplateColumns.split(/\s+/).filter(Boolean).length,
+      rows: style.gridTemplateRows.split(/\s+/).filter(Boolean).length,
+      row: read(row),
+      firstRow: [
+        measureButton(targets.previous),
+        measureButton(targets.play),
+        measureButton(targets.next),
+      ],
+      secondRow: [
+        measureButton(targets.repeat),
+        measureButton(targets.queue),
+        measureButton(targets.shuffle),
+      ],
+    };
+  });
+
+  expect(measurement.visibleButtons, '触摸布局普通播放时应有六个按钮').toBe(6);
+  expect(measurement.display, '触摸布局的媒体控制应使用网格').toBe('grid');
+  expect(measurement.columns, '媒体控制应有三列').toBe(3);
+  expect(measurement.rows, '媒体控制应有两行').toBe(2);
+
+  const [firstRow, secondRow] = [measurement.firstRow, measurement.secondRow];
+  for (const [rowIndex, row] of [firstRow, secondRow].entries()) {
+    expect(
+      row[0].cx,
+      '第 ' + (rowIndex + 1) + ' 行应按左、中、右排列'
+    ).toBeLessThan(row[1].cx);
+    expect(row[1].cx).toBeLessThan(row[2].cx);
+    expect(
+      Math.abs(row[0].cy - row[1].cy),
+      '第 ' + (rowIndex + 1) + ' 行左中按钮应垂直居中'
+    ).toBeLessThanOrEqual(1);
+    expect(Math.abs(row[1].cy - row[2].cy)).toBeLessThanOrEqual(1);
+  }
+  for (let column = 0; column < 3; column += 1) {
+    expect(
+      Math.abs(firstRow[column].cx - secondRow[column].cx),
+      '两行第 ' + (column + 1) + ' 列的水平中心应对齐'
+    ).toBeLessThanOrEqual(1);
+  }
+
+  const [previous, play, next] = firstRow;
+  expect(play.href).toMatch(/#icon-(play|pause)$/);
+  expect(secondRow[1].href).toContain('list');
+  expect(firstRow[1].cy + play.height / 2).toBeLessThan(
+    secondRow[1].cy - secondRow[1].height / 2
+  );
+  for (const [button, [tap, icon]] of [
+    [play, sizes.play],
+    [previous, sizes.skip],
+    [next, sizes.skip],
+    ...secondRow.map(button => [button, sizes.aux] as const),
+  ] as const) {
+    for (const axis of ['width', 'height'] as const) {
+      expect(
+        Math.abs(button[axis] - tap),
+        button.href + ' 触摸区域 ' + axis
+      ).toBeLessThanOrEqual(0.55);
+      expect(
+        Math.abs(button.icon[axis] - icon),
+        button.href + ' 图标 ' + axis
+      ).toBeLessThanOrEqual(0.55);
+    }
+    expect(
+      Math.abs(button.icon.cx - button.cx),
+      button.href + ' 图标水平居中'
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(button.icon.cy - button.cy),
+      button.href + ' 图标垂直居中'
+    ).toBeLessThanOrEqual(1);
+  }
+  expect(
+    Math.abs(play.cx - measurement.row.cx),
+    '#play 中心与整个媒体控制区中心偏差应不超过 1px'
+  ).toBeLessThanOrEqual(1);
+  expect(previous.right, '上一曲应向播放按钮左侧展开').toBeLessThan(play.left);
+  expect(next.left, '下一曲应向播放按钮右侧展开').toBeGreaterThan(play.right);
+  expect(previous.width, '上一曲按钮应大于原来的 48px').toBeGreaterThan(48);
+  expect(previous.height).toBeGreaterThan(48);
+  expect(next.width, '下一曲按钮应大于原来的 48px').toBeGreaterThan(48);
+  expect(next.height).toBeGreaterThan(48);
+}
+
+test.describe('桌面歌词页', () => {
+  test.use({ hasTouch: false, isMobile: false });
+  test('桌面分栏保留三组媒体控制并隐藏队列入口', async ({ page }) => {
+    await enterLyricsPage(page, { viewport: { width: 1024, height: 768 } });
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-device',
+      'desktop'
+    );
+    await expect(page.locator('.lyrics-page .fullscreen-button')).toBeVisible();
+    await expect(page.locator('.lyrics-page .more-button')).toBeHidden();
+    await expect(page.locator('html')).toHaveAttribute('data-lyrics', 'split');
+    await expect(page.locator('.lyrics-page')).not.toHaveClass(/is-stacked/);
+    await waitForTwoFrames(page);
+
+    const mediaControls = page.locator(
+      '.lyrics-page:not(.is-stacked) .left-side .media-controls'
+    );
+    await expect(mediaControls).toBeVisible();
+    const structure = await mediaControls.evaluate(row => {
+      const queue = row.querySelector('.media-queue-button');
+      if (!queue) throw new Error('桌面媒体控制缺少队列按钮节点');
+      return {
+        children: Array.from(row.children).map(element => element.className),
+        queueParent: queue.parentElement ? queue.parentElement.className : '',
+        queueDisplay: getComputedStyle(queue).display,
+      };
+    });
+
+    expect(structure.children).toEqual([
+      'media-side-left',
+      'middle',
+      'media-side-right',
+    ]);
+    expect(structure.queueParent).toBe('middle');
+    expect(structure.queueDisplay).toBe('none');
+  });
+});
+
 test.describe('歌词页新增交互', () => {
+  test.use({ hasTouch: true, isMobile: true });
   test('歌词态返回按钮关闭歌词页且路由停留在歌单地址', async ({ page }) => {
     await enterLyricsPage(page, { fromHome: true });
     await switchToLyricPane(page);
@@ -941,111 +1132,51 @@ test.describe('歌词页新增交互', () => {
     await expect(controls).not.toHaveClass(/is-visible/);
   });
 
-  test('封面面板媒体控制为两行三列且播放按钮居中', async ({ page }) => {
+  test('手机竖屏和横屏的媒体控制均为两行三列，图标和触摸范围适配方向', async ({
+    page,
+  }) => {
     await enterLyricsPage(page);
-
-    const mediaControls = page.locator(
-      '.lyrics-page.is-stacked .left-side .media-controls'
-    );
-    await expect(mediaControls).toBeVisible();
-    await expect(mediaControls.locator('.media-queue-button')).toBeVisible();
-
-    const measurement = await mediaControls.evaluate(row => {
-      const buttons = Array.from(row.querySelectorAll('button'));
-      const iconOf = (element: Element) => {
-        const icons = Array.from(element.querySelectorAll('svg'));
-        const icon =
-          icons.find(svg => getComputedStyle(svg).display !== 'none') ||
-          icons[0];
-        const use = icon ? icon.querySelector('use') : null;
-        return use
-          ? use.getAttribute('xlink:href') || use.getAttribute('href') || ''
-          : '';
-      };
-      const findIconButton = (name: string) =>
-        buttons.find(button => iconOf(button).indexOf(name) >= 0) || null;
-      const targets = {
-        previous: findIconButton('previous'),
-        play: row.querySelector('#play'),
-        next: findIconButton('next'),
-        repeat: findIconButton('repeat'),
-        queue: row.querySelector('.media-queue-button'),
-        shuffle: findIconButton('shuffle'),
-      };
-      const missing = Object.entries(targets)
-        .filter(([, element]) => !element)
-        .map(([name]) => name);
-      if (missing.length > 0) {
-        throw new Error('.media-controls 缺少按钮：' + missing.join(', '));
-      }
-      const read = (element: Element | null) => {
-        if (!element) throw new Error('无法读取不存在的按钮');
-        const rect = element.getBoundingClientRect();
-        return {
-          left: rect.left,
-          right: rect.right,
-          width: rect.width,
-          height: rect.height,
-          cx: rect.left + rect.width / 2,
-          cy: rect.top + rect.height / 2,
-        };
-      };
-      const style = getComputedStyle(row);
-      return {
-        display: style.display,
-        columns: style.gridTemplateColumns.split(/\s+/).filter(Boolean).length,
-        rows: style.gridTemplateRows.split(/\s+/).filter(Boolean).length,
-        row: read(row),
-        firstRow: [
-          read(targets.previous),
-          read(targets.play),
-          read(targets.next),
-        ],
-        secondRow: [
-          read(targets.repeat),
-          read(targets.queue),
-          read(targets.shuffle),
-        ],
-      };
+    const html = page.locator('html');
+    await expect(html).toHaveAttribute('data-device', 'phone');
+    await expect(html).toHaveAttribute('data-orientation', 'portrait');
+    await assertTouchMediaControls(page, {
+      play: [70, 47],
+      skip: [56, 34],
+      aux: [48, 26],
     });
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(html).toHaveAttribute('data-device', 'phone');
+    await expect(html).toHaveAttribute('data-orientation', 'landscape');
+    await expect(page.locator('.lyrics-page')).toHaveClass(/wide-cover/);
+    await assertTouchMediaControls(page, {
+      play: [62, 43],
+      skip: [54, 33],
+      aux: [48, 26],
+    });
+  });
 
-    expect(measurement.display, 'stacked 的媒体控制应使用网格').toBe('grid');
-    expect(measurement.columns, '媒体控制应有三列').toBe(3);
-    expect(measurement.rows, '媒体控制应有两行').toBe(2);
-
-    const [firstRow, secondRow] = [measurement.firstRow, measurement.secondRow];
-    for (const [rowIndex, row] of [firstRow, secondRow].entries()) {
-      expect(
-        row[0].cx,
-        '第 ' + (rowIndex + 1) + ' 行应按左、中、右排列'
-      ).toBeLessThan(row[1].cx);
-      expect(row[1].cx).toBeLessThan(row[2].cx);
-      expect(
-        Math.abs(row[0].cy - row[1].cy),
-        '第 ' + (rowIndex + 1) + ' 行左中按钮应垂直居中'
-      ).toBeLessThanOrEqual(1);
-      expect(Math.abs(row[1].cy - row[2].cy)).toBeLessThanOrEqual(1);
-    }
-    for (let column = 0; column < 3; column += 1) {
-      expect(
-        Math.abs(firstRow[column].cx - secondRow[column].cx),
-        '两行第 ' + (column + 1) + ' 列的水平中心应对齐'
-      ).toBeLessThanOrEqual(1);
-    }
-
-    const [previous, play, next] = firstRow;
-    expect(
-      Math.abs(play.cx - measurement.row.cx),
-      '#play 中心与整个媒体控制区中心偏差应不超过 1px'
-    ).toBeLessThanOrEqual(1);
-    expect(previous.right, '上一曲应向播放按钮左侧展开').toBeLessThan(
-      play.left
-    );
-    expect(next.left, '下一曲应向播放按钮右侧展开').toBeGreaterThan(play.right);
-    expect(previous.width, '上一曲按钮应大于原来的 48px').toBeGreaterThan(48);
-    expect(previous.height).toBeGreaterThan(48);
-    expect(next.width, '下一曲按钮应大于原来的 48px').toBeGreaterThan(48);
-    expect(next.height).toBeGreaterThan(48);
+  test('平板横屏与低高度分栏都保留六个触摸按钮和队列入口', async ({ page }) => {
+    await enterLyricsPage(page, { viewport: { width: 1024, height: 768 } });
+    const html = page.locator('html');
+    await expect(html).toHaveAttribute('data-device', 'tablet');
+    await expect(html).toHaveAttribute('data-layout', 'regular');
+    await expect(page.locator('.lyrics-page')).toHaveClass(/tablet-split/);
+    await expect(page.locator('.lyrics-page .fullscreen-button')).toBeHidden();
+    await expect(page.locator('.lyrics-page .more-button')).toBeVisible();
+    await assertTouchMediaControls(page, {
+      play: [84, 56],
+      skip: [72, 42],
+      aux: [56, 31],
+    });
+    await page.setViewportSize({ width: 800, height: 600 });
+    await expect(html).toHaveAttribute('data-device', 'tablet');
+    await expect(html).toHaveAttribute('data-layout', 'compact');
+    await expect(html).toHaveAttribute('data-lyrics', 'split');
+    await assertTouchMediaControls(page, {
+      play: [60, 42],
+      skip: [54, 32],
+      aux: [48, 24],
+    });
   });
 
   test('封面面板队列按钮使用列表图标并进入播放列表页', async ({ page }) => {
@@ -1069,36 +1200,6 @@ test.describe('歌词页新增交互', () => {
     await expect(
       page.locator('.next-tracks .track-list .track').first()
     ).toBeVisible();
-  });
-
-  test('桌面分栏保留三组媒体控制并隐藏队列入口', async ({ page }) => {
-    await enterLyricsPage(page);
-    await page.setViewportSize({ width: 1024, height: 768 });
-    await expect(page.locator('html')).toHaveAttribute('data-lyrics', 'split');
-    await expect(page.locator('.lyrics-page')).not.toHaveClass(/is-stacked/);
-    await waitForTwoFrames(page);
-
-    const mediaControls = page.locator(
-      '.lyrics-page:not(.is-stacked) .left-side .media-controls'
-    );
-    await expect(mediaControls).toBeVisible();
-    const structure = await mediaControls.evaluate(row => {
-      const queue = row.querySelector('.media-queue-button');
-      if (!queue) throw new Error('桌面媒体控制缺少队列按钮节点');
-      return {
-        children: Array.from(row.children).map(element => element.className),
-        queueParent: queue.parentElement ? queue.parentElement.className : '',
-        queueDisplay: getComputedStyle(queue).display,
-      };
-    });
-
-    expect(structure.children).toEqual([
-      'media-side-left',
-      'middle',
-      'media-side-right',
-    ]);
-    expect(structure.queueParent).toBe('middle');
-    expect(structure.queueDisplay).toBe('none');
   });
 
   test('歌词态控制栏的循环与随机按钮交互', async ({ page }) => {

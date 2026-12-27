@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import {
   assertNoOverflow,
   openHome,
@@ -41,7 +41,11 @@ async function expectPane(page: any, pane: 'cover' | 'lyric') {
   );
 }
 
-async function expectSplitSidesVisible(page: any) {
+async function expectSplitSidesVisible(page: Page) {
+  await expect(page.locator('.lyrics-page .right-side')).toBeVisible();
+  await expect(
+    page.locator('.lyrics-page .right-side .lyrics-container')
+  ).toBeVisible();
   const left = await page.locator('.lyrics-page .left-side').boundingBox();
   const right = await page.locator('.lyrics-page .right-side').boundingBox();
   expect(left, '分栏布局下左侧封面栏应有盒子').not.toBeNull();
@@ -50,6 +54,12 @@ async function expectSplitSidesVisible(page: any) {
   expect(left!.height).toBeGreaterThan(0);
   expect(right!.width).toBeGreaterThan(0);
   expect(right!.height).toBeGreaterThan(0);
+  expect(left!.x + left!.width, '封面与歌词两栏之间应有间距').toBeLessThan(
+    right!.x
+  );
+  expect(right!.x + right!.width).toBeLessThanOrEqual(
+    page.viewportSize()!.width + 1
+  );
 }
 
 async function expectStackedExclusive(page: any, pane: 'cover' | 'lyric') {
@@ -212,6 +222,7 @@ async function dispatchCoverSwipe(page: any, deltaY: number) {
 }
 
 test.describe('歌词页', () => {
+  test.use({ isMobile: true, hasTouch: true });
   test('真实流程：首页 → 歌单 → 播放第一首 → 点击播放器进入歌词页并返回关闭', async ({
     page,
   }) => {
@@ -278,8 +289,142 @@ test.describe('歌词页', () => {
     await expectPane(page, 'cover');
   });
 
+  test('手机横屏保持单面板，封面在左、播放控制在右', async ({ page }) => {
+    await prepareLyricsPage(page, 390, 844);
+    await expectPane(page, 'cover');
+
+    await page.setViewportSize({ width: 844, height: 390 });
+    const metrics = await waitForExpectedLayout(page);
+    expect(metrics.layout).toBe('compact');
+    expect(metrics.lyrics).toBe('stacked');
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-lyrics',
+      'stacked'
+    );
+    await expect(page.locator('.lyrics-page')).toHaveClass(/is-stacked/);
+    await expectPane(page, 'cover');
+    await expectStackedExclusive(page, 'cover');
+    const html = page.locator('html');
+    await expect(html).toHaveAttribute('data-device', 'phone');
+    await expect(html).toHaveAttribute('data-orientation', 'landscape');
+    await expect(page.locator('.lyrics-page')).toHaveClass(/wide-cover/);
+    await expect(page.locator('.lyrics-page')).not.toHaveClass(
+      /slide-up-enter-active/
+    );
+    // 左侧面板自身有 0.5 秒过渡，横屏布局生效后再检查纵向溢出。
+    await expect(page.locator('.lyrics-page .left-side')).toHaveCSS(
+      'padding-top',
+      '48px'
+    );
+    await waitForTwoFrames(page);
+    const boxes = await page
+      .locator('.lyrics-page .left-side')
+      .evaluate(panel => {
+        const read = (selector: string) => {
+          const rect = panel.querySelector(selector)?.getBoundingClientRect();
+          if (!rect) throw Error('找不到 ' + selector);
+          return {
+            top: rect.top,
+            bottom: rect.bottom,
+            left: rect.left,
+            right: rect.right,
+            width: rect.width,
+            height: rect.height,
+          };
+        };
+        return {
+          art: read('.cover-container'),
+          controls: read('.controls'),
+          progress: read('.progress-bar'),
+          play: read('#play'),
+          queue: read('.media-queue-button'),
+          columns: getComputedStyle(
+            panel.firstElementChild!
+          ).gridTemplateColumns.split(/\s+/).length,
+          overflow: panel.scrollHeight - panel.clientHeight,
+        };
+      });
+    expect(boxes.columns).toBe(2);
+    expect(boxes.art.right).toBeLessThan(boxes.controls.left);
+    expect(Math.abs(boxes.art.width - boxes.art.height)).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(boxes.art.width - Math.min(844 * 0.39, 390 - 66))
+    ).toBeLessThanOrEqual(1);
+    expect(boxes.progress.bottom).toBeLessThan(boxes.play.top);
+    expect(boxes.play.bottom).toBeLessThan(boxes.queue.top);
+    expect(boxes.queue.bottom).toBeLessThanOrEqual(390);
+    expect(boxes.overflow).toBeLessThanOrEqual(1);
+    await assertNoOverflow(page);
+    await page.locator('.lyrics-page .left-side .cover').click();
+    await expectPane(page, 'lyric');
+    await expectStackedExclusive(page, 'lyric');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(html).toHaveAttribute('data-orientation', 'portrait');
+    await expect(page.locator('.lyrics-page')).not.toHaveClass(/wide-cover/);
+    await expectPane(page, 'lyric');
+    await expectStackedExclusive(page, 'lyric');
+  });
+
+  test('平板歌词态从 700×900 旋转到 900×700 并返回竖屏', async ({ page }) => {
+    await prepareLyricsPage(page, 700, 900);
+    await expect(page.locator('html')).toHaveAttribute('data-device', 'tablet');
+    await expect(page.locator('.lyrics-page')).toHaveClass(/tablet-portrait/);
+    await page.locator('.lyrics-page .left-side .cover').click();
+    await expectPane(page, 'lyric');
+    await expectStackedExclusive(page, 'lyric');
+
+    await page.setViewportSize({ width: 900, height: 700 });
+    const metrics = await waitForExpectedLayout(page);
+    expect(metrics.lyrics).toBe('split');
+    await expect(page.locator('html')).toHaveAttribute('data-lyrics', 'split');
+    await expect(page.locator('.lyrics-page')).not.toHaveClass(/is-stacked/);
+    await waitForTwoFrames(page);
+    await expectSplitSidesVisible(page);
+    await expect(page.locator('.lyrics-page')).toHaveClass(/tablet-split/);
+    await expect(
+      page.locator('.lyrics-page .media-queue-button')
+    ).toBeVisible();
+    await expect(page.locator('.lyrics-page .lyrics-container')).toHaveCSS(
+      'max-width',
+      'none'
+    );
+    await expect(page.locator('.lyrics-page .lyrics-container')).toHaveCSS(
+      'padding-left',
+      '0px'
+    );
+    await assertNoOverflow(page);
+    await page.setViewportSize({ width: 700, height: 900 });
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-lyrics',
+      'stacked'
+    );
+    await expect(page.locator('.lyrics-page')).toHaveClass(/tablet-portrait/);
+    await expectPane(page, 'lyric');
+    await expectStackedExclusive(page, 'lyric');
+    await assertNoOverflow(page);
+  });
+});
+
+test.describe('歌词页触摸手势', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test('封面下滑关闭歌词页', async ({ page }) => {
+    await prepareLyricsPage(page, 390, 844);
+    await expectPane(page, 'cover');
+
+    await dispatchCoverSwipe(page, 140);
+    await expect(page.locator('.lyrics-page')).toBeHidden();
+  });
+});
+
+test.describe('桌面歌词页', () => {
+  test.use({ hasTouch: false, isMobile: false });
   test('1024×768 与 1180×820 为分栏且两侧可见', async ({ page }) => {
     await prepareLyricsPage(page, 1024, 768);
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-device',
+      'desktop'
+    );
     const first = await waitForExpectedLayout(page);
     expect(first.lyrics).toBe('split');
     await expect(page.locator('html')).toHaveAttribute('data-lyrics', 'split');
@@ -310,51 +455,5 @@ test.describe('歌词页', () => {
     await waitForTwoFrames(page);
     await expectSplitSidesVisible(page);
     await assertNoOverflow(page);
-  });
-
-  test('844×390 为 stacked 且只显示当前面板', async ({ page }) => {
-    await prepareLyricsPage(page, 390, 844);
-    await expectPane(page, 'cover');
-
-    await page.setViewportSize({ width: 844, height: 390 });
-    const metrics = await waitForExpectedLayout(page);
-    expect(metrics.layout).toBe('compact');
-    expect(metrics.lyrics).toBe('stacked');
-    await expect(page.locator('html')).toHaveAttribute(
-      'data-lyrics',
-      'stacked'
-    );
-    await expect(page.locator('.lyrics-page')).toHaveClass(/is-stacked/);
-    await expectPane(page, 'cover');
-    await expectStackedExclusive(page, 'cover');
-    await assertNoOverflow(page);
-  });
-
-  test('歌词态下从 390×844 改到 900×700 自动切分栏', async ({ page }) => {
-    await prepareLyricsPage(page, 390, 844);
-    await page.locator('.lyrics-page .left-side .cover').click();
-    await expectPane(page, 'lyric');
-    await expectStackedExclusive(page, 'lyric');
-
-    await page.setViewportSize({ width: 900, height: 700 });
-    const metrics = await waitForExpectedLayout(page);
-    expect(metrics.lyrics).toBe('split');
-    await expect(page.locator('html')).toHaveAttribute('data-lyrics', 'split');
-    await expect(page.locator('.lyrics-page')).not.toHaveClass(/is-stacked/);
-    await waitForTwoFrames(page);
-    await expectSplitSidesVisible(page);
-    await assertNoOverflow(page);
-  });
-});
-
-test.describe('歌词页触摸手势', () => {
-  test.use({ hasTouch: true });
-
-  test('封面下滑关闭歌词页', async ({ page }) => {
-    await prepareLyricsPage(page, 390, 844);
-    await expectPane(page, 'cover');
-
-    await dispatchCoverSwipe(page, 140);
-    await expect(page.locator('.lyrics-page')).toBeHidden();
   });
 });
