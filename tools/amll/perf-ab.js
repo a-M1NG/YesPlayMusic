@@ -1,4 +1,4 @@
-// node perf-ab.js <端口> <曲目ID> <秒数> <补丁名> [弹簧] [翻译]
+// node perf-ab.js <端口> <曲目ID> <秒数> <补丁名> [弹簧] [翻译] [背景]
 const { measure } = require('./perf-metrics');
 const { formatReport } = require('./perf-summarize');
 
@@ -8,6 +8,7 @@ const [
   patch = 'baseline',
   spring = 'true',
   translate = 'true',
+  background = 'amll',
 ] = process.argv.slice(3);
 const patches = [
   'baseline',
@@ -26,12 +27,16 @@ const patches = [
 ];
 if (!patches.includes(patch)) throw Error('未知补丁 ' + patch);
 
+if (!['amll', 'blur', 'dynamic', 'true', 'false'].includes(background))
+  throw Error('未知背景参数 ' + background);
 measure({
   曲目: Number(track),
   秒数: Number(seconds),
   弹簧: spring === 'true',
   翻译: translate === 'true',
-  背景: false,
+  背景: ['true', 'false'].includes(background)
+    ? background === 'true'
+    : background,
   歌词页可见: patch !== 'lyrics-hidden',
   补丁: patch,
 })

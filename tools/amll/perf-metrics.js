@@ -33,8 +33,12 @@ async function applyPatch({ player, root, store, component, wait }, patch) {
   if (!player || component.disabled) throw Error('未找到可见的 AMLL 播放器');
   const rebuild = () => component.rebuildLayout();
   if (patch === 'no-lyrics') {
-    window.__amllRestorePatch = () =>
-      player.setLyricLines(component.lines, component.getCurrentTime());
+    window.__amllRestorePatch = () => {
+      if ('needsLines' in component) {
+        component.needsLines = true;
+        component.rebuildLayout();
+      } else player.setLyricLines(component.lines, component.getCurrentTime());
+    };
     player.setLyricLines([], player.getCurrentTime());
   } else if (patch === 'no-blur') {
     const prev = player.enableBlur;
