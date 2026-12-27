@@ -60,7 +60,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		const curV = this.getV(this.currentTime);
  		this.currentTime = 0;
  		this.currentSolver = solveSpring(this.currentPosition, curV, this.targetPosition, 0, this.params);
-@@ -5548,22 +5558,29 @@
+@@ -5548,22 +5558,31 @@
  		this.getV2 = getVelocity(this.getV);
  	}
  	arrived() {
@@ -68,6 +68,8 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		return Math.abs(this.targetPosition - this.currentPosition) < .01 && Math.abs(this.getV(this.currentTime)) < .01 && Math.abs(this.getV2(this.currentTime)) < .01 && this.queueParams === void 0 && this.queuePosition === void 0;
  	}
  	setPosition(targetPosition) {
++		// 立即定位（跳转、连续滚动）取代尚未执行的旧位置，保留独立的参数队列。
++		this.queuePosition = void 0;
  		this.targetPosition = targetPosition;
  		this.currentPosition = targetPosition;
 -		this.currentSolver = () => this.targetPosition;
@@ -94,7 +96,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		}
  		if (this.queuePosition) {
  			this.queuePosition.time -= dt;
-@@ -5574,11 +5591,12 @@
+@@ -5574,11 +5593,12 @@
  	updateParams(params, delay = Duration.ZERO) {
  		const delaySecs = Duration.asSecsF64(delay);
  		if (delaySecs > 0) this.queueParams = {
@@ -108,7 +110,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  			this.queuePosition = void 0;
  			this.params = {
  				...this.params,
-@@ -6133,29 +6151,44 @@
+@@ -6133,29 +6153,44 @@
  //#region src/lyric-player/dom/interlude-dots.ts
  var InterludeDotsEl = class extends InterludeDotsBase {
  	element = document.createElement("div");
@@ -158,7 +160,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		}
  	}
  	dispose() {
-@@ -6234,8 +6267,8 @@
+@@ -6234,8 +6269,8 @@
  		this.mainLine.update(delta);
  		this.bgLine?.update(delta);
  	}
@@ -169,7 +171,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		if (this.isUiDirty) {
  			this.renderStyles();
  			this.isUiDirty = false;
-@@ -6288,7 +6321,7 @@
+@@ -6288,7 +6323,7 @@
  	}
  	isInRenderRange(includeOverscan = true) {
  		const top = this.posY.getCurrentPosition();
@@ -178,7 +180,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		const height = index !== -1 ? this.lyricPlayer.getLineHeight(index) : this.lyricPlayer.defaultLineHeight;
  		const viewportHeight = this.lyricPlayer.size[1];
  		if (viewportHeight <= 0 || height <= 0) return false;
-@@ -6299,7 +6332,7 @@
+@@ -6299,7 +6334,7 @@
  		if (!this.element.parentElement) {
  			const playerEl = this.lyricPlayer.getElement();
  			const groups = this.lyricPlayer.currentLyricGroups;
@@ -187,7 +189,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  			let referenceNode = null;
  			if (myIndex !== -1) {
  				for (let i = myIndex + 1; i < groups.length; i++) if (groups[i].element.parentElement === playerEl) {
-@@ -6307,6 +6340,7 @@
+@@ -6307,6 +6342,7 @@
  					break;
  				}
  			}
@@ -195,7 +197,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  			playerEl.insertBefore(this.element, referenceNode);
  			this.lyricPlayer.resizeObserver.observe(this.element);
  			if (this.bgWrapper) this.lyricPlayer.resizeObserver.observe(this.bgWrapper);
-@@ -6316,6 +6350,7 @@
+@@ -6316,6 +6352,7 @@
  	}
  	hide() {
  		if (this.element.parentElement) {
@@ -203,7 +205,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  			this.lyricPlayer.resizeObserver.unobserve(this.element);
  			if (this.bgWrapper) this.lyricPlayer.resizeObserver.unobserve(this.bgWrapper);
  			this.element.remove();
-@@ -6327,7 +6362,7 @@
+@@ -6327,7 +6364,7 @@
  	commitChanges() {
  		if (this.isInRenderRange()) {
  			this.show();
@@ -212,7 +214,15 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		} else this.hide();
  	}
  	onBgSizeChange(size) {
-@@ -6569,9 +6604,8 @@
+@@ -6335,6 +6372,7 @@
+ 			this.lastBgHeight = size[1];
+ 			this.lastBgSlideYNum = -9999;
+ 			this.isUiDirty = true;
++			this.lyricPlayer.onLayoutInvalidated?.();
+ 		}
+ 	}
+ 	addBgLine(bgLine) {
+@@ -6569,9 +6607,8 @@
  	constructor(mainElement) {
  		this.mainElement = mainElement;
  	}
@@ -223,7 +233,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		const paddingLeft = Number.parseFloat(computedStyle.paddingLeft) || 0;
  		const paddingRight = Number.parseFloat(computedStyle.paddingRight) || 0;
  		const containerWidth = this.mainElement.clientWidth - paddingLeft - paddingRight;
-@@ -6592,15 +6626,12 @@
+@@ -6592,15 +6629,12 @@
  		adapter.resetDOM();
  		const prevWhiteSpace = this.mainElement.style.whiteSpace;
  		this.mainElement.style.whiteSpace = "nowrap";
@@ -244,7 +254,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		}
  		let lockAcquired = false;
  		try {
-@@ -6633,7 +6664,7 @@
+@@ -6633,7 +6667,7 @@
  			this.isBalancing = false;
  		} finally {
  			this.mainElement.style.whiteSpace = prevWhiteSpace;
@@ -253,7 +263,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  			if (lockAcquired) this.isBalancing = false;
  		}
  	}
-@@ -7072,10 +7103,12 @@
+@@ -7072,10 +7106,12 @@
  * 使用 CSS calc() 表达式为行内所有单词应用逐词点亮的遮罩样式
  *
  * 运行环境不支持 Web Animations 驱动 mask-position 时的回退方案，
@@ -268,7 +278,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  	words;
  	context;
  	constructor(words, context) {
-@@ -7091,6 +7124,13 @@
+@@ -7091,6 +7127,13 @@
  			const totalAspectStr = `${totalAspect * 100}% 100%`;
  			const speed = textWidth / Math.max(Math.abs(endTime - startTime), 1);
  			const startPos = paddingLeft - totalWordWidth - fadeWidth / 2;
@@ -282,7 +292,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  			const maskPos = `clamp(${-totalWordWidth - fadeWidth}px, ${startPos}px + (var(--amll-player-time) - ${startTime}) * ${speed}px, 0px) 0px`;
  			Object.assign(wordEl.style, {
  				maskImage,
-@@ -7103,6 +7143,13 @@
+@@ -7103,6 +7146,13 @@
  				webkitMaskPosition: maskPos
  			});
  		}
@@ -296,7 +306,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  	}
  	setCurrentTime(_timeRelative, _isPlaying) {}
  	pause() {}
-@@ -7414,6 +7461,7 @@
+@@ -7414,6 +7464,7 @@
  		return this.lyricLine;
  	}
  	show() {
@@ -304,7 +314,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		if (!this.built) {
  			this.rebuildElement();
  			this.built = true;
-@@ -7421,11 +7469,13 @@
+@@ -7421,11 +7472,13 @@
  		}
  	}
  	rebuildStyle() {
@@ -320,16 +330,13 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		}
  	}
  	rebuildElement() {
-@@ -7573,32 +7623,56 @@
+@@ -7573,32 +7626,54 @@
  		}
  		main.appendChild(wrapperWordEl);
  	}
 -	onLineSizeChange(_size) {
-+	onLineSizeChange(size) {
-+		// show 已做初次测量。仅当实际宽度与首次测量一致时复用遮罩。
-+		const first = !this.lastLineSize;
-+		this.lastLineSize = size;
-+		if (first && this.maskAnimator && !this.maskPending && this.measuredWidth === this.element.children[0].clientWidth) return;
++	onLineSizeChange() {
++		// 首次尺寸通知也要考虑字体刚刚加载的情况。复用条件由完整的测量结果决定。
  		this.updateMaskImageSync();
  	}
  	updateMaskImageSync() {
@@ -346,6 +353,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
 -			}
 -		}
 -		if (this.balancer && LyricLineBase.wordSegmenter) this.balancer.balanceLineBreaks(this.lyricPlayer._getIsNonDynamic(), this.splittedWords.length > 0, LyricLineBase.wordSegmenter);
++		const invalid = this.maskPending;
 +		this.maskPending = true;
 +		if (!this.element.isConnected) return;
 +		const main = this.element.children[0];
@@ -358,7 +366,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
 +		const fade = this.lyricPlayer.getWordFadeWidth();
 +		const plain = this.lyricPlayer._getIsNonDynamic();
 +		// 每行的词和时间戳在 rebuildElement 前保持不变，只有排版与渐变输入变化才需重建。
-+		let changed = !this.maskAnimator || width !== this.measuredWidth || fade !== this.measuredFade || style.font !== this.measuredFont;
++		let changed = invalid || !this.maskAnimator || width !== this.measuredWidth || fade !== this.measuredFade || style.font !== this.measuredFont;
 +		for (const word of words) {
 +			const w = word.mainElement.clientWidth - padding * 2;
 +			const h = word.mainElement.clientHeight - padding * 2;
@@ -391,7 +399,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		if (this.isEnabled) {
  			const isPlayerRunning = this.lyricPlayer.getIsPlaying?.() ?? true;
  			this.enable(this.lyricPlayer.getCurrentTime(), isPlayerRunning);
-@@ -7628,6 +7702,8 @@
+@@ -7628,6 +7703,8 @@
  		if (scaleMoving) this.isUiDirty = true;
  	}
  	commitChanges() {
@@ -400,11 +408,8 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		if (this.isUiDirty) {
  			this.rebuildStyle();
  			this.isUiDirty = false;
-@@ -7639,8 +7715,10 @@
- 	}
- 	disposeElements() {
+@@ -7641,6 +7718,7 @@
  		this.balancer?.reset();
-+		this.lastLineSize = void 0;
  		this.maskAnimator?.dispose();
  		this.maskAnimator = void 0;
 +		this.element.children[0]?.style.removeProperty("--amll-player-time");
@@ -502,7 +507,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		const curV = this.getV(this.currentTime);
  		this.currentTime = 0;
  		this.currentSolver = solveSpring(this.currentPosition, curV, this.targetPosition, 0, this.params);
-@@ -5581,22 +5591,29 @@
+@@ -5581,22 +5591,31 @@
  		this.getV2 = getVelocity(this.getV);
  	}
  	arrived() {
@@ -510,6 +515,8 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		return Math.abs(this.targetPosition - this.currentPosition) < .01 && Math.abs(this.getV(this.currentTime)) < .01 && Math.abs(this.getV2(this.currentTime)) < .01 && this.queueParams === void 0 && this.queuePosition === void 0;
  	}
  	setPosition(targetPosition) {
++		// 立即定位（跳转、连续滚动）取代尚未执行的旧位置，保留独立的参数队列。
++		this.queuePosition = void 0;
  		this.targetPosition = targetPosition;
  		this.currentPosition = targetPosition;
 -		this.currentSolver = () => this.targetPosition;
@@ -536,7 +543,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		}
  		if (this.queuePosition) {
  			this.queuePosition.time -= dt;
-@@ -5607,11 +5624,12 @@
+@@ -5607,11 +5626,12 @@
  	updateParams(params, delay = Duration.ZERO) {
  		const delaySecs = Duration.asSecsF64(delay);
  		if (delaySecs > 0) this.queueParams = {
@@ -550,7 +557,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  			this.queuePosition = void 0;
  			this.params = {
  				...this.params,
-@@ -6166,29 +6184,44 @@
+@@ -6166,29 +6186,44 @@
  //#region src/lyric-player/dom/interlude-dots.ts
  var InterludeDotsEl = class extends InterludeDotsBase {
  	element = document.createElement("div");
@@ -600,7 +607,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		}
  	}
  	dispose() {
-@@ -6267,8 +6300,8 @@
+@@ -6267,8 +6302,8 @@
  		this.mainLine.update(delta);
  		this.bgLine?.update(delta);
  	}
@@ -611,7 +618,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		if (this.isUiDirty) {
  			this.renderStyles();
  			this.isUiDirty = false;
-@@ -6321,7 +6354,7 @@
+@@ -6321,7 +6356,7 @@
  	}
  	isInRenderRange(includeOverscan = true) {
  		const top = this.posY.getCurrentPosition();
@@ -620,7 +627,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		const height = index !== -1 ? this.lyricPlayer.getLineHeight(index) : this.lyricPlayer.defaultLineHeight;
  		const viewportHeight = this.lyricPlayer.size[1];
  		if (viewportHeight <= 0 || height <= 0) return false;
-@@ -6332,7 +6365,7 @@
+@@ -6332,7 +6367,7 @@
  		if (!this.element.parentElement) {
  			const playerEl = this.lyricPlayer.getElement();
  			const groups = this.lyricPlayer.currentLyricGroups;
@@ -629,7 +636,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  			let referenceNode = null;
  			if (myIndex !== -1) {
  				for (let i = myIndex + 1; i < groups.length; i++) if (groups[i].element.parentElement === playerEl) {
-@@ -6340,6 +6373,7 @@
+@@ -6340,6 +6375,7 @@
  					break;
  				}
  			}
@@ -637,7 +644,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  			playerEl.insertBefore(this.element, referenceNode);
  			this.lyricPlayer.resizeObserver.observe(this.element);
  			if (this.bgWrapper) this.lyricPlayer.resizeObserver.observe(this.bgWrapper);
-@@ -6349,6 +6383,7 @@
+@@ -6349,6 +6385,7 @@
  	}
  	hide() {
  		if (this.element.parentElement) {
@@ -645,7 +652,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  			this.lyricPlayer.resizeObserver.unobserve(this.element);
  			if (this.bgWrapper) this.lyricPlayer.resizeObserver.unobserve(this.bgWrapper);
  			this.element.remove();
-@@ -6360,7 +6395,7 @@
+@@ -6360,7 +6397,7 @@
  	commitChanges() {
  		if (this.isInRenderRange()) {
  			this.show();
@@ -654,7 +661,15 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		} else this.hide();
  	}
  	onBgSizeChange(size) {
-@@ -6602,9 +6637,8 @@
+@@ -6368,6 +6405,7 @@
+ 			this.lastBgHeight = size[1];
+ 			this.lastBgSlideYNum = -9999;
+ 			this.isUiDirty = true;
++			this.lyricPlayer.onLayoutInvalidated?.();
+ 		}
+ 	}
+ 	addBgLine(bgLine) {
+@@ -6602,9 +6640,8 @@
  	constructor(mainElement) {
  		this.mainElement = mainElement;
  	}
@@ -665,7 +680,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		const paddingLeft = Number.parseFloat(computedStyle.paddingLeft) || 0;
  		const paddingRight = Number.parseFloat(computedStyle.paddingRight) || 0;
  		const containerWidth = this.mainElement.clientWidth - paddingLeft - paddingRight;
-@@ -6625,15 +6659,12 @@
+@@ -6625,15 +6662,12 @@
  		adapter.resetDOM();
  		const prevWhiteSpace = this.mainElement.style.whiteSpace;
  		this.mainElement.style.whiteSpace = "nowrap";
@@ -686,7 +701,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		}
  		let lockAcquired = false;
  		try {
-@@ -6666,7 +6697,7 @@
+@@ -6666,7 +6700,7 @@
  			this.isBalancing = false;
  		} finally {
  			this.mainElement.style.whiteSpace = prevWhiteSpace;
@@ -695,7 +710,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  			if (lockAcquired) this.isBalancing = false;
  		}
  	}
-@@ -7105,10 +7136,12 @@
+@@ -7105,10 +7139,12 @@
  * 使用 CSS calc() 表达式为行内所有单词应用逐词点亮的遮罩样式
  *
  * 运行环境不支持 Web Animations 驱动 mask-position 时的回退方案，
@@ -710,7 +725,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  	words;
  	context;
  	constructor(words, context) {
-@@ -7124,6 +7157,13 @@
+@@ -7124,6 +7160,13 @@
  			const totalAspectStr = `${totalAspect * 100}% 100%`;
  			const speed = textWidth / Math.max(Math.abs(endTime - startTime), 1);
  			const startPos = paddingLeft - totalWordWidth - fadeWidth / 2;
@@ -724,7 +739,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  			const maskPos = `clamp(${-totalWordWidth - fadeWidth}px, ${startPos}px + (var(--amll-player-time) - ${startTime}) * ${speed}px, 0px) 0px`;
  			Object.assign(wordEl.style, {
  				maskImage,
-@@ -7136,6 +7176,13 @@
+@@ -7136,6 +7179,13 @@
  				webkitMaskPosition: maskPos
  			});
  		}
@@ -738,7 +753,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  	}
  	setCurrentTime(_timeRelative, _isPlaying) {}
  	pause() {}
-@@ -7447,6 +7494,7 @@
+@@ -7447,6 +7497,7 @@
  		return this.lyricLine;
  	}
  	show() {
@@ -746,7 +761,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		if (!this.built) {
  			this.rebuildElement();
  			this.built = true;
-@@ -7454,11 +7502,13 @@
+@@ -7454,11 +7505,13 @@
  		}
  	}
  	rebuildStyle() {
@@ -762,16 +777,13 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		}
  	}
  	rebuildElement() {
-@@ -7606,32 +7656,56 @@
+@@ -7606,32 +7659,54 @@
  		}
  		main.appendChild(wrapperWordEl);
  	}
 -	onLineSizeChange(_size) {
-+	onLineSizeChange(size) {
-+		// show 已做初次测量。仅当实际宽度与首次测量一致时复用遮罩。
-+		const first = !this.lastLineSize;
-+		this.lastLineSize = size;
-+		if (first && this.maskAnimator && !this.maskPending && this.measuredWidth === this.element.children[0].clientWidth) return;
++	onLineSizeChange() {
++		// 首次尺寸通知也要考虑字体刚刚加载的情况。复用条件由完整的测量结果决定。
  		this.updateMaskImageSync();
  	}
  	updateMaskImageSync() {
@@ -788,6 +800,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
 -			}
 -		}
 -		if (this.balancer && LyricLineBase.wordSegmenter) this.balancer.balanceLineBreaks(this.lyricPlayer._getIsNonDynamic(), this.splittedWords.length > 0, LyricLineBase.wordSegmenter);
++		const invalid = this.maskPending;
 +		this.maskPending = true;
 +		if (!this.element.isConnected) return;
 +		const main = this.element.children[0];
@@ -800,7 +813,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
 +		const fade = this.lyricPlayer.getWordFadeWidth();
 +		const plain = this.lyricPlayer._getIsNonDynamic();
 +		// 每行的词和时间戳在 rebuildElement 前保持不变，只有排版与渐变输入变化才需重建。
-+		let changed = !this.maskAnimator || width !== this.measuredWidth || fade !== this.measuredFade || style.font !== this.measuredFont;
++		let changed = invalid || !this.maskAnimator || width !== this.measuredWidth || fade !== this.measuredFade || style.font !== this.measuredFont;
 +		for (const word of words) {
 +			const w = word.mainElement.clientWidth - padding * 2;
 +			const h = word.mainElement.clientHeight - padding * 2;
@@ -833,7 +846,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		if (this.isEnabled) {
  			const isPlayerRunning = this.lyricPlayer.getIsPlaying?.() ?? true;
  			this.enable(this.lyricPlayer.getCurrentTime(), isPlayerRunning);
-@@ -7661,6 +7735,8 @@
+@@ -7661,6 +7736,8 @@
  		if (scaleMoving) this.isUiDirty = true;
  	}
  	commitChanges() {
@@ -842,11 +855,8 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		if (this.isUiDirty) {
  			this.rebuildStyle();
  			this.isUiDirty = false;
-@@ -7672,8 +7748,10 @@
- 	}
- 	disposeElements() {
+@@ -7674,6 +7751,7 @@
  		this.balancer?.reset();
-+		this.lastLineSize = void 0;
  		this.maskAnimator?.dispose();
  		this.maskAnimator = void 0;
 +		this.element.children[0]?.style.removeProperty("--amll-player-time");
