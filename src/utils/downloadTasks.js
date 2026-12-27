@@ -151,6 +151,7 @@ export const runningStates = [
   'lyrics',
   'downloading',
   'checking',
+  'saving',
   'cover',
   'tagging',
   'stopping',

@@ -280,6 +280,9 @@ export default {
     },
   },
   downloads: {
+    mobileEmptyHint:
+      'Press and hold a song or open the menu on a playlist or album to download it.',
+    saving: 'Saving to the music folder',
     apply: 'Apply to unstarted tasks',
     updated: 'Updated {count} waiting tracks',
     title: 'Downloads',

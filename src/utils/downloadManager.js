@@ -19,10 +19,10 @@ import {
   terminal,
 } from './downloadTasks';
 
-const ipc =
-  process.env.IS_ELECTRON === true
-    ? window.require('electron').ipcRenderer
-    : null;
+import { downloadTransport as ipc, ensureDirectory } from './downloadPlatform';
+export async function getDefaultDirectory() {
+  return ipc ? ipc.invoke('get-download-default-dir') : '';
+}
 const settings = () => store.state.settings;
 const byId = new Map();
 const ready = new Set();
@@ -151,6 +151,16 @@ export async function enqueue(tracks, batch = { kind: 'single' }) {
   if (!ipc) return;
   await startDownloads();
   const options = taskOptions(settings());
+  try {
+    const dir = await ensureDirectory(options.dir);
+    if (dir === null) return;
+    if (dir !== options.dir) {
+      options.dir = dir;
+      store.commit('updateSettings', { key: 'downloadPath', value: dir });
+    }
+  } catch {
+    return toast('permission');
+  }
   const keys = new Set(
     downloads.tasks.filter(t => !terminal.includes(t.status)).map(taskKey)
   );
@@ -314,7 +324,7 @@ async function run(job) {
       });
       if (db)
         db.files
-          .put({ key, path, bytes, mtime, quality: info.quality })
+          .put({ key, path, bytes, mtime, quality: info.quality, info })
           .catch(storageError);
     } else task.status = result.status;
   } catch (error) {
@@ -545,6 +555,13 @@ export async function changeDirectory(id) {
   const task = byId.get(id);
   if (!task) return;
   const folder = await chooseFolder(task.options.dir);
+  if (
+    folder &&
+    folder === task.options.dir &&
+    task.status === 'failed' &&
+    task.reason === 'permission'
+  )
+    return retryTask(task.id);
   if (
     !folder ||
     folder === task.options.dir ||

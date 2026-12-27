@@ -274,6 +274,8 @@ export default {
     },
   },
   downloads: {
+    mobileEmptyHint: '長按歌曲，或從歌單和專輯的更多選單中選擇下載。',
+    saving: '正在儲存到音樂資料夾',
     apply: '套用至尚未開始的任務',
     updated: '已更新 {count} 首等待中的歌曲',
     title: '下載',

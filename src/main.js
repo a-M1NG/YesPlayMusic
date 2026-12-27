@@ -50,7 +50,7 @@ Vue.config.productionTip = false;
 
 NProgress.configure({ showSpinner: false, trickleSpeed: 100 });
 dailyTask();
-if (process.env.IS_ELECTRON) startDownloads();
+startDownloads();
 
 new Vue({
   i18n,

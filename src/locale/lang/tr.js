@@ -265,6 +265,9 @@ export default {
     },
   },
   downloads: {
+    mobileEmptyHint:
+      'İndirmek için şarkıya basılı tutun veya liste ya da albüm menüsünü açın.',
+    saving: 'Müzik klasörüne kaydediliyor',
     apply: 'Başlamamış görevlere uygula',
     updated: '{count} bekleyen şarkı güncellendi',
     title: 'İndirilenler',

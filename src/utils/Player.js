@@ -1,3 +1,4 @@
+import { nativeAudioSource } from './downloadPlatform';
 import { getAlbum } from '@/api/album';
 import { getArtist } from '@/api/artist';
 import { trackScrobble, trackUpdateNowPlaying } from '@/api/lastfm';
@@ -522,6 +523,8 @@ export default class {
     return this._replaceCurrentTrackAudio(track, true, false);
   }
   _getAudioSource(track) {
+    if (track.localFile && !process.env.IS_ELECTRON)
+      return nativeAudioSource(track.localFile);
     if (process.env.IS_ELECTRON && track.localFile) {
       return window
         .require('fs')

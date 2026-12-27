@@ -44,7 +44,8 @@ service.interceptors.request.use(function (config) {
     if (
       effectiveBaseURL[0] !== '/' &&
       !process.env.IS_ELECTRON &&
-      getCookie('MUSIC_U') !== null
+      !Object.prototype.hasOwnProperty.call(config.params, 'cookie') &&
+      getCookie('MUSIC_U')
     ) {
       config.params.cookie = `MUSIC_U=${getCookie('MUSIC_U')};`;
     }
@@ -65,7 +66,7 @@ service.interceptors.request.use(function (config) {
   }
 
   const proxy = settings.proxyConfig;
-  if (['HTTP', 'HTTPS'].includes(proxy.protocol)) {
+  if (['HTTP', 'HTTPS'].includes(proxy?.protocol)) {
     config.params.proxy = `${proxy.protocol}://${proxy.server}:${proxy.port}`;
   }
 
@@ -83,7 +84,13 @@ service.interceptors.response.use(
   },
   async error => {
     const config = error.config;
-    if (config && isNativePlatform && !error.response) {
+    if (
+      config &&
+      !config.downloadRequest &&
+      !config.signal?.aborted &&
+      isNativePlatform &&
+      !error.response
+    ) {
       config.__retryCount = config.__retryCount || 0;
       if (config.__retryCount < RETRY_COUNT) {
         config.__retryCount += 1;
