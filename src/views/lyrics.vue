@@ -132,9 +132,7 @@
                   <span
                     ><svg-icon
                       :icon-class="
-                        player.isCurrentTrackLiked
-                          ? 'tablet-star-fill'
-                          : 'tablet-star'
+                        player.isCurrentTrackLiked ? 'heart-solid' : 'heart'
                       "
                   /></span>
                 </button>
@@ -3018,8 +3016,8 @@ export default {
             transform: scale(0.89);
           }
           .tablet-favorite .svg-icon {
-            width: 16px;
-            height: 16px;
+            width: 19px;
+            height: 19px;
           }
           .tablet-favorite.active span {
             background: var(--color-text);

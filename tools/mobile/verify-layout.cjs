@@ -92,6 +92,15 @@ async function checkPortrait(page, name, report, width) {
     true,
     name + ' favorite'
   );
+  const favorite = controls.locator('.tablet-favorite');
+  const liked = (await favorite.getAttribute('aria-pressed')) === 'true';
+  assert.equal(
+    await favorite
+      .locator('use')
+      .evaluate(el => el.getAttribute('xlink:href') || el.getAttribute('href')),
+    liked ? '#icon-heart-solid' : '#icon-heart',
+    name + ' heart'
+  );
   assert.equal(
     await controls.locator('.tablet-more').isVisible(),
     true,
