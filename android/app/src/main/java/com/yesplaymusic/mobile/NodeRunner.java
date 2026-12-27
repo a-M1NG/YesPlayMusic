@@ -7,10 +7,10 @@ import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.UUID;
 
 /**
  * 在应用进程内启动 nodejs-mobile 运行时。
@@ -18,7 +18,12 @@ import java.io.OutputStream;
  */
 public class NodeRunner {
   private static final String TAG = "NODEJS-MOBILE";
-  private static final String ASSETS_VERSION = "2026-11-28.4";
+  // 会话凭据仅保存在应用进程内，不写入 Web 存储或日志。
+  private static final String DOWNLOAD_TOKEN = UUID.randomUUID().toString();
+
+  static String getDownloadToken() {
+    return DOWNLOAD_TOKEN;
+  }
   private static boolean started = false;
 
   static {
@@ -34,14 +39,18 @@ public class NodeRunner {
     final Context appContext = context.getApplicationContext();
     new Thread(() -> {
       try {
+        // 安装或更新时同步服务资源，下载文件与断点保存在独立目录。
+        long updated = appContext.getPackageManager()
+          .getPackageInfo(appContext.getPackageName(), 0).lastUpdateTime;
         File appDir = new File(appContext.getFilesDir(), "nodejs");
-        File versionFile = new File(appContext.getFilesDir(), "nodejs-assets.version");
-        String installedVersion = readText(versionFile);
-        if (!ASSETS_VERSION.equals(installedVersion)) {
-          deleteRecursively(appDir);
-          writeText(versionFile, ASSETS_VERSION);
+        File downloadRoot = new File(appContext.getFilesDir(), "downloads");
+        Os.setenv("YPM_DOWNLOAD_TOKEN", DOWNLOAD_TOKEN, true);
+        Os.setenv("YPM_DOWNLOAD_ROOT", downloadRoot.getCanonicalPath(), true);
+        File ready = new File(appDir, ".ready-" + updated);
+        if (!ready.isFile()) {
+          copyAssets(appContext, "nodejs", appDir);
+          ready.createNewFile();
         }
-        copyAssets(appContext, "nodejs", appDir);
         // Android 上 /tmp 不可写，把 Node 的临时目录指到应用缓存目录
         try {
           Os.setenv("TMPDIR", appContext.getCacheDir().getAbsolutePath(), true);
@@ -58,34 +67,6 @@ public class NodeRunner {
     }, "nodejs-runtime").start();
   }
 
-  private static String readText(File file) {
-    if (!file.exists()) return null;
-    try (InputStream in = new FileInputStream(file)) {
-      byte[] buffer = new byte[(int) file.length()];
-      int read = in.read(buffer);
-      return read > 0 ? new String(buffer, 0, read) : null;
-    } catch (IOException error) {
-      return null;
-    }
-  }
-
-  private static void writeText(File file, String value) {
-    try (OutputStream out = new FileOutputStream(file)) {
-      out.write(value.getBytes());
-    } catch (IOException error) {
-      Log.w(TAG, "cannot write " + file, error);
-    }
-  }
-
-  private static void deleteRecursively(File file) {
-    if (!file.exists()) return;
-    File[] children = file.listFiles();
-    if (children != null) {
-      for (File child : children) deleteRecursively(child);
-    }
-    if (!file.delete()) Log.w(TAG, "cannot delete " + file);
-  }
-
   private static void copyAssets(Context context, String assetDir, File targetDir) throws IOException {
     String[] items = context.getAssets().list(assetDir);
     if (items == null || items.length == 0) return;
@@ -100,7 +81,6 @@ public class NodeRunner {
         copyAssets(context, assetPath, target);
         continue;
       }
-      if (target.exists() && target.length() > 0) continue;
       try (InputStream in = context.getAssets().open(assetPath);
            OutputStream out = new FileOutputStream(target)) {
         byte[] buffer = new byte[8192];

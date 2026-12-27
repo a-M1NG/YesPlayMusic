@@ -1,5 +1,6 @@
 package com.yesplaymusic.mobile;
 
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
@@ -19,11 +20,14 @@ import java.util.Locale;
 public class MainActivity extends BridgeActivity {
   // 写入 WebView 的安全区脚本，页面重新加载后需要再次注入
   private String safeAreaCss = "";
+  private int smallestWidthDp;
 
   @Override
   public void onCreate(Bundle savedInstanceState) {
     // 插件必须在 super.onCreate 之前注册，Bridge 创建时才能发现
     registerPlugin(MediaSessionPlugin.class);
+    registerPlugin(DownloadStoragePlugin.class);
+    smallestWidthDp = getResources().getConfiguration().smallestScreenWidthDp;
     super.onCreate(savedInstanceState);
     NodeRunner.start(getApplicationContext());
     enableEdgeToEdge();
@@ -94,8 +98,19 @@ public class MainActivity extends BridgeActivity {
     if (bridge != null) injectSafeArea(bridge.getWebView());
   }
 
+  @Override
+  public void onConfigurationChanged(Configuration configuration) {
+    super.onConfigurationChanged(configuration);
+    smallestWidthDp = configuration.smallestScreenWidthDp;
+    // 横竖屏切换不一定会改变安全区，单独同步窗口宽度。
+    if (bridge != null) injectSafeArea(bridge.getWebView());
+  }
+
   private void injectSafeArea(WebView webView) {
-    if (webView == null || safeAreaCss.isEmpty()) return;
-    webView.post(() -> webView.evaluateJavascript(safeAreaCss, null));
+    if (webView == null) return;
+    String script = "if(document.documentElement){" + safeAreaCss +
+      "document.documentElement.dataset.smallestWidthDp='" + smallestWidthDp + "';" +
+      "window.dispatchEvent(new Event('ypm-native-viewport'));}";
+    webView.post(() -> webView.evaluateJavascript(script, null));
   }
 }
