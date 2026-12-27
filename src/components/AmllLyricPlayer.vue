@@ -763,6 +763,9 @@ export default {
     // 没有透明度过渡，并且会把 AMLL 自己的遮罩变量过渡整条替换掉，
     // 于是退出当前行时明暗瞬间跌落，行与行之间的切换显得生硬
     [class*='lyricLine']:not([class*='Wrapper']) {
+      // core 已经卸下渲染范围外的歌词。剩余的预加载行需要真实行高，
+      // 避免 Chromium 使用离屏占位高度后在同一帧再次触发 ResizeObserver。
+      content-visibility: visible;
       transition: box-shadow 0.25s, opacity 0.4s ease-out,
         --bright-mask-alpha var(--mask-alpha-duration, 0.45s) ease-out,
         --dark-mask-alpha var(--mask-alpha-duration, 0.45s) ease-out;
