@@ -2028,8 +2028,7 @@ export default {
   box-sizing: border-box;
   clip: rect(auto, auto, auto, auto);
   height: var(--app-height, 100vh);
-  // 歌词使用系统 CJK 字体栈：iOS 命中苹方，鸿蒙命中 HarmonyOS Sans，
-  // 普通 Android 命中 Noto Sans CJK，Barlow 只作为拉丁字形的回退
+  // 大图页和歌词共用内置苹方，缺少的字形再由系统字体补全。
   font-family: 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans CJK SC',
     'Source Han Sans SC', -apple-system, 'Barlow', ui-sans-serif, system-ui,
     'Microsoft YaHei', sans-serif;

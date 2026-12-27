@@ -3,9 +3,15 @@
 
 @font-face {
   font-family: 'PingFang SC';
-  font-weight: normal;
+  font-weight: 400;
   font-display: swap;
   src: url('~@/assets/fonts/PingFangSC-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'PingFang SC';
+  font-weight: 600;
+  font-display: swap;
+  src: url('~@/assets/fonts/PingFangSC-Semibold.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Barlow';
