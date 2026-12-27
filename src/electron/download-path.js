@@ -5,9 +5,12 @@ const io = fs.promises;
 
 // 以 UTF-8 字节数限制文件名，保留编号和扩展名的空间，不截断代理对。
 export function sanitizeFileName(value, budget = 180) {
-  const clean = String(value || '')
-    .normalize('NFC')
-    .replace(/[\\/:*?"<>|]|\p{Cc}/gu, '_')
+  // nodejs-mobile 无 ICU 的构建不支持 Unicode 属性转义。
+  const raw = String(value || '');
+  const clean = (raw.normalize ? raw.normalize('NFC') : raw)
+    .replace(/[\\/:*?"<>|]/g, '_')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, '_')
     .trim()
     .replace(/^\.+/, '');
   let result = '';

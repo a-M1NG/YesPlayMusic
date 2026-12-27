@@ -5,6 +5,7 @@ PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$PROJECT_ROOT/scripts/env.sh"
 cd "$PROJECT_ROOT"
 
+node scripts/build-mobile-downloads.cjs
 yarn build
 npx cap sync android
 

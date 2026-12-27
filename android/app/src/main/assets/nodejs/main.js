@@ -21,11 +21,17 @@ const PORT = 3000;
 
 const createProxy = () => {
   const app = express();
+  // 专用接口必须先于通用 CORS 和代理注册，拒绝的请求不能继续转发。
+  const { registerDownloads } = require('./downloads/service.cjs');
+  registerDownloads(app, express);
 
   app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Methods',
+      'GET,POST,PUT,DELETE,OPTIONS'
+    );
     res.setHeader(
       'Access-Control-Allow-Headers',
       req.headers['access-control-request-headers'] ||

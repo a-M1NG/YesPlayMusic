@@ -62,3 +62,6 @@ vercel.json
 
 # 远程编辑工具产生的临时文件
 *.dsh-remote-edit-*.tmp
+
+# Android 内置下载服务与音频处理线程，由 scripts/build-mobile-downloads.cjs 打包
+/android/app/src/main/assets/nodejs/downloads/
