@@ -34,7 +34,17 @@ const wordLines = [
 ];
 
 class Element extends EventTarget {
-  style = { transition: '' };
+  style = {
+    transition: '',
+    writes: 0,
+    getPropertyValue(key) {
+      return this[key] || '';
+    },
+    setProperty(key, value) {
+      this.writes++;
+      this[key] = value;
+    },
+  };
   reads = 0;
   isConnected = false;
   get offsetHeight() {
@@ -70,6 +80,9 @@ function mount(t, props = {}, legacy = false) {
     wall = 0;
   const media = { time: 0, samples: 0 };
   const win = new EventTarget();
+  const pointer = new EventTarget();
+  pointer.matches = false;
+  win.matchMedia = () => pointer;
   win.setTimeout = (fn, ms) => {
     timers.set(++seq, { fn, ms });
     return seq;
@@ -85,7 +98,7 @@ function mount(t, props = {}, legacy = false) {
   class Player extends EventTarget {
     constructor() {
       super();
-      Object.setPrototypeOf(this.element.style, stylePrototype);
+      this.element.style = Object.create(stylePrototype);
     }
     supportsFrameInvalidation = !legacy;
     element = new Element();
@@ -115,6 +128,9 @@ function mount(t, props = {}, legacy = false) {
     }
     setEnableSpring(v) {
       this.spring = v;
+    }
+    getEnableSpring() {
+      return this.spring;
     }
     setEnableBlur(v) {
       this.blur = v;
@@ -236,8 +252,8 @@ function mount(t, props = {}, legacy = false) {
     media.time = time;
     win.dispatchEvent(new Event('ypm-lyric-seek'));
   }
-  function insert(el = new Element()) {
-    player.lyricGroupElementMap.set(el, {});
+  function insert(el = new Element(), group = {}) {
+    player.lyricGroupElementMap.set(el, group);
     if (!legacy) player.onGroupMounted(el);
     player.element.appendChild(el);
     if (legacy)
@@ -250,6 +266,7 @@ function mount(t, props = {}, legacy = false) {
     media,
     dots,
     win,
+    pointer,
     host,
     writes,
     timers,
@@ -597,4 +614,136 @@ test('外部跳转打断正在进行的归位，旧偏移不会覆盖跳转后�
   assert.deepEqual(player.times.at(-1), [1550, true]);
   assert.ok(!player.layouts.includes('continuous-scroll'));
   idle();
+});
+
+test('触屏环境只在挂载和排版变更后同步模糊，主行和伴唱行不会重复继承', t => {
+  const { idle, insert, player, pointer, frames, timers } = mount(t);
+  idle();
+  const main = new Element(),
+    backing = new Element();
+  const line = insert(new Element(), {
+    mainLine: { getElement: () => main },
+    bgLine: { getElement: () => backing },
+  });
+  line.style.filter = 'blur(5px)';
+  idle();
+  assert.equal(line.style.writes, 0);
+  pointer.matches = true;
+  pointer.dispatchEvent(new Event('change'));
+  assert.equal(frames.size, 1);
+  idle();
+  const key = '--amll-line-filter';
+  assert.equal(line.style.getPropertyValue(key), 'blur(5px)');
+  assert.equal(main.style.getPropertyValue(key), 'none');
+  assert.equal(backing.style.getPropertyValue(key), 'none');
+  assert.equal(timers.size, 0);
+  player.calcLayout('resize');
+  idle();
+  assert.equal(line.style.writes, 1);
+  line.style.filter = 'blur(2px)';
+  player.calcLayout('playback-tick');
+  idle();
+  assert.equal(line.style.getPropertyValue(key), 'blur(2px)');
+  assert.equal(line.style.writes, 2);
+  assert.equal(main.style.writes, 1);
+  player.onGroupUnmounted(line);
+  line.style.filter = 'none';
+  player.calcLayout('resize');
+  idle();
+  assert.equal(line.style.writes, 2);
+});
+
+test('触屏滑动临时关闭模糊，松手保留浏览状态，回到原位才恢复', t => {
+  const { vm, idle, insert, player, pointer, host, frames } = mount(t);
+  pointer.matches = true;
+  const line = insert();
+  line.style.filter = 'blur(5px)';
+  idle();
+  host.dispatchEvent(new Event('touchstart'));
+  assert.equal(player.blur, true);
+  host.dispatchEvent(new Event('touchmove'));
+  assert.equal(player.blur, false);
+  line.style.filter = 'none';
+  idle();
+  assert.equal(line.style.getPropertyValue('--amll-line-filter'), 'none');
+  host.dispatchEvent(new Event('touchend'));
+  assert.equal(player.blur, false);
+  vm.resumeAutoAlign();
+  assert.equal(player.blur, true);
+  assert.equal(frames.size, 1);
+  line.style.filter = 'blur(5px)';
+  idle();
+  assert.equal(line.style.getPropertyValue('--amll-line-filter'), 'blur(5px)');
+});
+
+test('触摸归位补间期间保持清晰，收起歌词后停止绘制并遵守最新模糊设置', async t => {
+  const { vm, host, player, tick, idle, change, frames, timers } = mount(t);
+  idle();
+  player.currentLyricGroups = [
+    {
+      posY: {
+        arrived: () => true,
+        getCurrentPosition: () => 100 - player.scrollEngine.offset,
+      },
+    },
+  ];
+  player.scrollEngine.offset = 200;
+  host.dispatchEvent(new Event('touchmove'));
+  host.dispatchEvent(new Event('touchcancel'));
+  vm.resumeAutoAlign();
+  tick(6);
+  assert.ok(vm.returnScroll);
+  assert.equal(player.blur, false);
+  tick(24);
+  assert.equal(vm.returnScroll, null);
+  assert.equal(player.blur, true);
+  host.dispatchEvent(new Event('touchmove'));
+  await change({ disabled: true, pageClosed: true });
+  assert.equal(frames.size, 0);
+  assert.equal(timers.size, 0);
+  assert.equal(vm.blurSuspended, false);
+  await change({ enableBlur: false });
+  await change({ disabled: false, pageClosed: false });
+  idle();
+  assert.equal(player.blur, false);
+});
+
+test('Hero 定位复用已有行，新挂载的行共享 20 帧保护，随后恢复弹簧', t => {
+  const { vm, media, tick, idle, insert, player, dots } = mount(t);
+  const first = insert();
+  idle();
+  media.time = 5200;
+  vm.alignForHero(20);
+  assert.equal(player.rebuilds, 1);
+  assert.equal(player.getEnableSpring(), false);
+  assert.deepEqual(player.times.at(-1), [5200, true]);
+  tick(8);
+  const nextLine = insert();
+  tick(12);
+  for (const el of [first, nextLine, dots]) {
+    assert.match(el.style.transition, /filter/);
+    assert.doesNotMatch(el.style.transition, /transform/);
+  }
+  tick();
+  for (const el of [first, nextLine, dots])
+    assert.equal(el.style.transition, '');
+  vm.setOption('setEnableSpring', true);
+  assert.equal(player.getEnableSpring(), true);
+  idle();
+});
+test('Hero 延迟回调不能唤醒已经隐藏的面板，重新进入时使用当前进度', async t => {
+  const { vm, player, media, idle, change, frames } = mount(t);
+  idle();
+  await change({ disabled: true, pageClosed: true });
+  const updates = player.updates.length;
+  vm.alignForHero(20);
+  vm.setOption('setEnableSpring', true);
+  assert.equal(frames.size, 0);
+  assert.equal(player.updates.length, updates);
+  media.time = 4050;
+  await change({ disabled: false, pageClosed: false });
+  idle();
+  assert.equal(player.rebuilds, 2);
+  assert.equal(player.initialTime, 4050);
+  assert.equal(player.spring, true);
 });

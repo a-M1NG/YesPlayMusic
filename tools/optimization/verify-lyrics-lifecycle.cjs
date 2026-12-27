@@ -2,12 +2,37 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert').strict;
-const { parseComponent } = require('vue-template-compiler');
+const { compile, parseComponent } = require('vue-template-compiler');
 const root = path.resolve(__dirname, '../..');
-const script = parseComponent(
+const page = parseComponent(
   fs.readFileSync(path.join(root, 'src/views/lyrics.vue'), 'utf8')
-).script.content;
-const body = script
+);
+const { ast, errors } = compile(page.template.content);
+assert.deepEqual(errors, []);
+// 读取生产模板实际传给两个 AMLL 子组件的属性，避免测试重复实现显示条件。
+function componentInputs(name) {
+  function find(node) {
+    if (node.tag === name) return node;
+    for (const child of node.children || []) {
+      const match = find(child);
+      if (match) return match;
+    }
+  }
+  const attributes = find(ast).attrsMap;
+  const getter = expr =>
+    new Function('vm', 'with (vm) {return (' + expr + ')}');
+  const mounted = getter(attributes['v-if'] || 'true');
+  const inputs = Object.entries(attributes)
+    .filter(([key]) => key.startsWith(':'))
+    .map(([key, expr]) => [key.slice(1), getter(expr)]);
+  return vm =>
+    mounted(vm)
+      ? Object.fromEntries(inputs.map(([key, read]) => [key, read(vm)]))
+      : null;
+}
+const lyricInputs = componentInputs('AmllLyricPlayer');
+const backgroundInputs = componentInputs('AmllBackgroundRender');
+const body = page.script.content
   .replace(/^import[\s\S]*?;\s*/gm, '')
   .replace('export default', 'return');
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -21,6 +46,12 @@ function fixture({
   platform,
   playing = false,
   cloud = false,
+  phone = false,
+  tablet = false,
+  landscape = false,
+  split = !phone,
+  reducedMotion = false,
+  background = true,
 } = {}) {
   const requests = [];
   let colors = 0,
@@ -28,7 +59,18 @@ function fixture({
   const sends = [];
   const listeners = new Map();
   const events = new Set();
+  const frames = [];
+  const timers = new Map();
+  let nextTimer = 1;
+  function schedule(fn, ms) {
+    const id = nextTimer++;
+    timers.set(id, { fn, ms });
+    return id;
+  }
   const env = {
+    viewport: {},
+    setTimeout: schedule,
+    clearTimeout: id => timers.delete(id),
     mapState: () => ({}),
     mapMutations: () => ({}),
     mapActions: () => ({}),
@@ -37,6 +79,12 @@ function fixture({
     LoadingSpinner: {},
     process: { env: { IS_ELECTRON: !!platform }, platform },
     window: {
+      setTimeout: schedule,
+      getComputedStyle: el => ({ borderTopLeftRadius: el.radius + 'px' }),
+      requestAnimationFrame: fn => frames.push(fn),
+      matchMedia: query => ({
+        matches: query.includes('prefers-reduced-motion') && reducedMotion,
+      }),
       require: () => ({
         ipcRenderer: {
           send: (channel, { lyric }) => sends.push({ channel, lyric }),
@@ -111,11 +159,27 @@ function fixture({
   );
   const vm = {
     active,
+    showLyrics: true,
+    isPhone: phone,
+    isTablet: tablet,
+    isLandscape: landscape,
+    isCompact: phone,
+    coarsePointer: phone || tablet,
+    lyricsSplit: split,
+    rootFontSize: 16,
+    $nextTick: fn => Promise.resolve().then(fn),
     $refs: {},
     $set: (obj, key, value) => {
       obj[key] = value;
     },
-    settings: { lyricsBackground: true, showLyricsTime: clock },
+    settings: {
+      lyricsBackground: background,
+      showLyricsTime: clock,
+      amllEnableWordLevel: true,
+      amllEnableBlur: true,
+      amllEnableScale: true,
+      amllEnableSpring: true,
+    },
     player: {
       playing,
       position: 0,
@@ -136,15 +200,26 @@ function fixture({
   for (const [name, method] of Object.entries(options.methods))
     vm[name] = method.bind(vm);
   Object.assign(vm, options.data.call(vm));
-  Object.defineProperty(vm, 'currentTrack', {
-    get: () => vm.player.currentTrack,
-  });
+  // 用组件自己的计算属性判定封面、歌词面板、分栏及后台状态。
+  for (const [name, getter] of Object.entries(options.computed)) {
+    if (typeof getter === 'function')
+      Object.defineProperty(vm, name, { get: () => getter.call(vm) });
+  }
   const visibility = value => {
     vm.active = value;
     options.watch.active.call(vm, value);
   };
-  Object.defineProperty(vm, 'imageUrl', {
-    get: () => options.computed.imageUrl.call(vm),
+  let pane = vm.mobilePane;
+  Object.defineProperty(vm, 'mobilePane', {
+    get: () => pane,
+    set(next) {
+      if (next === pane) return;
+      const previous = vm.lyricPanelVisible;
+      pane = next;
+      if (vm.lyricPanelVisible !== previous)
+        options.watch.lyricPanelVisible.call(vm, vm.lyricPanelVisible);
+      options.watch.mobilePane.call(vm, pane);
+    },
   });
   const track = (id, picUrl = 'cover' + id) => {
     const previous = vm.currentTrack;
@@ -158,6 +233,18 @@ function fixture({
   options.created.call(vm);
   return {
     vm,
+    timers,
+    async frame() {
+      await settle();
+      for (const callback of frames.splice(0)) callback();
+      await settle();
+    },
+    fireTimer(id) {
+      const entry = timers.get(id);
+      assert.ok(entry, '计时器应当仍在等待');
+      timers.delete(id);
+      entry.fn();
+    },
     requests,
     visibility,
     track,
@@ -282,7 +369,216 @@ async function check(name, fn) {
   results.push(name);
   console.log('通过  ' + name);
 }
+function prepareHero(vm) {
+  const rect = (left, top, width, radius) => ({
+    radius,
+    getBoundingClientRect: () => ({ left, top, width, height: width }),
+  });
+  const calls = [];
+  Object.assign(vm.$refs, {
+    coverArt: rect(50, 120, 240, 18),
+    topbarCover: rect(12, 14, 48, 9),
+    heroLayer: rect(50, 120, 240, 18),
+    amllLyricPlayer: {
+      player: {},
+      lines: vm.lyricToShow,
+      alignForHero: frames => calls.push(['align', frames]),
+      setOption: (name, value) => calls.push([name, value]),
+    },
+  });
+  return calls;
+}
+
 async function main() {
+  await check(
+    '手机封面面板仅保留歌词数据，重新进入歌词面板复用原有歌词',
+    async () => {
+      const f = fixture({
+        phone: true,
+        reducedMotion: true,
+        background: 'amll',
+      });
+      try {
+        const { vm } = f;
+        await settle();
+        assert.ok(vm.lyric.length);
+        assert.equal(lyricInputs(vm), null);
+        assert.equal(vm.showGradientBackground, true);
+        assert.equal(f.colors(), 1);
+        assert.equal(backgroundInputs(vm), null);
+        await vm.switchPane('lyric');
+        const visible = lyricInputs(vm);
+        assert.equal(visible.disabled, false);
+        assert.equal(visible['page-closed'], false);
+        vm.$refs.amllLyricPlayer = { lines: visible.lines };
+        await vm.switchPane('cover');
+        const hidden = lyricInputs(vm);
+        assert.equal(hidden.disabled, true);
+        assert.equal(hidden['page-closed'], true);
+        assert.equal(hidden.lines, visible.lines);
+        f.visibility(false);
+        f.visibility(true);
+        assert.equal(lyricInputs(vm).lines, visible.lines);
+        f.track(2);
+        await settle();
+        assert.equal(lyricInputs(vm), null);
+        await vm.switchPane('lyric');
+        assert.equal(lyricInputs(vm).lines[0].words[0].word, '2');
+        assert.equal(f.requests.length, 2);
+      } finally {
+        f.destroy();
+      }
+    }
+  );
+  await check(
+    '手机和平板普通模式保持 60 FPS，节能模式与高画质设置分别生效',
+    async () => {
+      for (const device of [
+        { phone: true },
+        { tablet: true, landscape: true },
+      ]) {
+        const f = fixture({ ...device, reducedMotion: true });
+        try {
+          const { vm } = f;
+          await settle();
+          if (!vm.lyricsSplit) await vm.switchPane('lyric');
+          const normal = lyricInputs(vm);
+          assert.equal(normal.fps, 60);
+          assert.equal(normal['enable-spring'], true);
+          assert.equal(normal['enable-scale'], true);
+          assert.equal(normal['enable-blur'], true);
+          vm.settings.lowResourceMode = true;
+          assert.equal(lyricInputs(vm).fps, 30);
+          assert.equal(lyricInputs(vm)['enable-blur'], false);
+          vm.settings.highQualityMode = true;
+          assert.equal(lyricInputs(vm).fps, 60);
+          assert.equal(lyricInputs(vm)['enable-blur'], true);
+        } finally {
+          f.destroy();
+        }
+      }
+    }
+  );
+  await check('分栏布局保留歌词，背景可见性与播放状态彼此独立', async () => {
+    const f = fixture({ split: true, playing: true, background: 'amll' });
+    try {
+      const { vm } = f;
+      await settle();
+      assert.equal(lyricInputs(vm).disabled, false);
+      vm.$refs.amllLyricPlayer = { lines: vm.lyricToShow };
+      f.visibility(false);
+      assert.equal(lyricInputs(vm).disabled, true);
+      assert.equal(lyricInputs(vm)['page-closed'], false);
+      assert.equal(backgroundInputs(vm).visible, false);
+      assert.equal(backgroundInputs(vm).playing, true);
+      f.playing(false);
+      f.visibility(true);
+      assert.equal(backgroundInputs(vm).visible, true);
+      assert.equal(backgroundInputs(vm).playing, false);
+      assert.equal(lyricInputs(vm).disabled, false);
+      assert.equal(f.requests.length, 1);
+    } finally {
+      f.destroy();
+    }
+  });
+  await check(
+    'Hero 等到歌词定位后开始飞行，交接结束恢复用户的弹簧设置',
+    async () => {
+      const f = fixture({ phone: true });
+      try {
+        const { vm } = f;
+        await settle();
+        const calls = prepareHero(vm);
+        const transition = vm.switchPane('lyric');
+        assert.equal(vm.heroRunning, true);
+        assert.equal(vm.hero.style.borderRadius, '18px');
+        await f.frame();
+        assert.deepEqual(calls, []);
+        assert.equal(vm.heroFlying, false);
+        await f.frame();
+        assert.deepEqual(calls, [['align', 20]]);
+        assert.equal(vm.heroFlying, false);
+        await transition;
+        await f.frame();
+        assert.equal(vm.heroFlying, true);
+        assert.equal(
+          vm.hero.style.transform,
+          'translate3d(-38px, -106px, 0) scale(0.2)'
+        );
+        assert.equal(vm.hero.style.borderRadius, '45px');
+        const target = vm.$refs.heroLayer;
+        vm.onHeroTransitionEnd({ target, propertyName: 'border-radius' });
+        assert.equal(vm.heroRunning, true);
+        vm.onHeroTransitionEnd({ target, propertyName: 'transform' });
+        assert.equal(vm.heroRunning, false);
+        assert.equal(vm.heroSettling, true);
+        vm.settings.amllEnableSpring = false;
+        f.fireTimer(vm.lyricSpringRestoreTimer);
+        assert.deepEqual(calls[1], ['setEnableSpring', false]);
+        f.fireTimer(vm.heroSettleTimer);
+        assert.equal(vm.heroSettling, false);
+      } finally {
+        f.destroy();
+      }
+      assert.equal(f.timers.size, 0);
+    }
+  );
+  await check(
+    '歌词定位期间隐藏页面时跳过延迟回调，减少动态效果时不创建 Hero 图层',
+    async () => {
+      const f = fixture({ phone: true, reducedMotion: true });
+      try {
+        const { vm } = f;
+        await settle();
+        const calls = prepareHero(vm);
+        await vm.switchPane('lyric');
+        assert.equal(vm.heroRunning, false);
+        assert.equal(vm.hero, null);
+        await f.frame();
+        f.visibility(false);
+        await f.frame();
+        await vm.lyricAlignPromise;
+        assert.deepEqual(calls, []);
+        assert.equal(vm.lyricSpringRestoreTimer, 0);
+      } finally {
+        f.destroy();
+      }
+    }
+  );
+  await check(
+    '歌词拖动切换控制栏，封面控件上的滑动不会误关歌词页',
+    async () => {
+      const f = fixture({ phone: true, reducedMotion: true });
+      try {
+        const { vm } = f;
+        await vm.switchPane('lyric');
+        const touch = (clientY, control = false) => ({
+          touches: [{ clientX: 10, clientY }],
+          target: { closest: () => control },
+        });
+        vm.onLyricTouchStart(touch(100));
+        vm.onLyricTouchMove(touch(170));
+        assert.equal(vm.controlsVisible, true);
+        const timer = vm.controlsHideTimer;
+        vm.onLyricTouchMove(touch(40));
+        assert.equal(vm.controlsVisible, false);
+        assert.equal(f.timers.has(timer), false);
+        vm.onLyricTouchEnd(touch(40));
+        await vm.switchPane('cover');
+        let closed = 0;
+        vm.toggleLyrics = () => closed++;
+        vm.onCoverTouchStart(touch(10, true));
+        vm.onCoverTouchEnd(touch(130));
+        assert.equal(closed, 0);
+        vm.onCoverTouchStart(touch(10));
+        vm.onCoverTouchEnd(touch(130));
+        assert.equal(closed, 1);
+      } finally {
+        f.destroy();
+      }
+    }
+  );
+
   await check(
     '同曲目反复隐藏/恢复保留歌词引用、类型与配色，不重复请求',
     async () => {
