@@ -5,7 +5,7 @@ import { parseLrc, parseYrc } from '@applemusic-like-lyrics/lyric';
  * `]` 与 `(` 之间偶尔夹着空格；翻译与音译有时沿用这种写法，有时是普通的 LRC，
  * 因此需要按行首格式判断交给哪个解析器。
  */
-const wordLevelLinePattern = /^\[\d+,\d+\]\s*\(\d+,\d+,\d+\)/m;
+const wordLevelLinePattern = /^\[(\d+),\d+\]\s*\((\d+),\d+,\d+\)/m;
 
 /**
  * LRC 时间戳，支持 `[mm:ss]`、`[mm:ss.xx]`、`[mm:ss.xxx]` 与 `[mm:ss:xx]` 写法。
@@ -43,61 +43,66 @@ function formatLrcTimestamp(milliseconds) {
 /**
  * 把网易云音乐歌词接口返回的歌词文本规范化为纯 LRC 或纯 YRC。
  *
- * 富文本行还原成与所在文本同格式的普通行，时间取 JSON 的 `t`，
- * 时长只由紧随其后的下一条富文本行决定，之后没有富文本行时沿用上一条
- * 已算出的时长。制作人员行集中在歌曲开头与结尾，让时长延伸到下一句
- * 歌词的开始会把整段前奏并进这一行，前奏的间奏区间随之消失，
- * 歌词组件便不再演出间奏点。
- *
- * `t` 缺失或为负数的富文本行丢弃，不带时间戳的普通行同样丢弃，
- * 否则 `parseLrc` 会让它们沿用上一行的时间戳，变成重复出现的歌词行。
+ * 制作人员信息只有开始时间。按时间将它和正文排在一起，分别推算每一组
+ * 连续署名的时长。片尾的署名不能延长片头的制作人信息，否则 AMLL 会
+ * 在演唱期间同时高亮制作人和正文，滚动也会一直停在制作人所在行。
  *
  * @param {string} text 接口返回的歌词文本
  * @returns {string} 规范化后的歌词文本
  */
 export function normalizeNeteaseLyricText(text) {
   if (!text) return '';
-  const lines = text.split('\n');
   const wordLevel = wordLevelLinePattern.test(text);
-  const timedLinePattern = wordLevel
-    ? wordLevelLinePattern
-    : lrcTimestampPattern;
-
-  // 富文本行先统一解析出来，`t` 不是非负整数的整行丢弃
-  const richTextLines = new Map();
-  for (const [index, line] of lines.entries()) {
-    if (!richTextLinePattern.test(line)) continue;
-    richTextLines.set(index, null);
-    const parsed = JSON.parse(line.replace(lrcTimestampPattern, ''));
-    if (!Number.isInteger(parsed.t) || parsed.t < 0) continue;
-    richTextLines.set(index, {
-      time: parsed.t,
-      content: parsed.c.map(item => item.tx).join(''),
-    });
-  }
-
-  const richTextEntries = [...richTextLines.entries()]
-    .filter(([, value]) => value !== null)
-    .map(([index, value]) => ({ index, time: value.time }));
-
   const output = [];
-  let previousDuration = 1000;
-  for (const [index, line] of lines.entries()) {
-    if (richTextLines.has(index)) {
-      const richText = richTextLines.get(index);
-      if (!richText) continue;
-      const next = richTextEntries.find(entry => entry.index > index);
-      const delta = next === undefined ? 0 : next.time - richText.time;
-      const duration = delta > 0 ? delta : previousDuration;
-      previousDuration = duration;
-      output.push(
-        wordLevel
-          ? `[${richText.time},${duration}](${richText.time},${duration},0)${richText.content}`
-          : `${formatLrcTimestamp(richText.time)}${richText.content}`
-      );
+  const rows = [];
+  let hasCredits = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (richTextLinePattern.test(line)) {
+      const parsed = JSON.parse(line.replace(lrcTimestampPattern, ''));
+      if (!Number.isSafeInteger(parsed.t) || parsed.t < 0) continue;
+      const content = parsed.c.map(item => item.tx).join('');
+      if (!wordLevel) {
+        output.push(`${formatLrcTimestamp(parsed.t)}${content}`);
+      } else {
+        rows.push({ time: parsed.t, content });
+        hasCredits = true;
+      }
+    } else if (wordLevel) {
+      const match = wordLevelLinePattern.exec(line);
+      if (match) {
+        // 行头与第一个词的起点偶有偏差，署名应在两者中较早的时间结束。
+        rows.push({ time: Math.min(Number(match[1]), Number(match[2])), line });
+      }
+    } else if (lrcTimestampPattern.test(line)) {
+      output.push(line);
+    }
+  }
+  if (!wordLevel) return output.join('\n');
+  if (!hasCredits) return rows.map(row => row.line).join('\n');
+
+  // 同一时刻优先保留演唱。稳定排序不改变合唱行之间的相对顺序。
+  rows.sort((a, b) => a.time - b.time || Number(!!b.line) - Number(!!a.line));
+  const defaultDuration = 1000;
+  let previousDuration = defaultDuration;
+  for (let index = 0; index < rows.length; index++) {
+    const { time, line, content } = rows[index];
+    if (line) {
+      output.push(line);
+      previousDuration = defaultDuration;
       continue;
     }
-    if (timedLinePattern.test(line)) output.push(line);
+    const previous = rows[index - 1];
+    const credits = [content];
+    while (rows[index + 1]?.time === time) credits.push(rows[++index].content);
+    if (previous?.time === time) continue;
+    const next = rows[index + 1];
+    const gap = next ? next.time - time : Infinity;
+    const adjacent = next && !next.line && gap <= defaultDuration;
+    const duration = adjacent ? gap : Math.min(previousDuration, gap);
+    previousDuration = adjacent ? duration : defaultDuration;
+    output.push(
+      `[${time},${duration}](${time},${duration},0)${credits.join(' / ')}`
+    );
   }
   return output.join('\n');
 }
