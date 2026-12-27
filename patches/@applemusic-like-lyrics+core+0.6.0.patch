@@ -232,7 +232,50 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  			if (lockAcquired) this.isBalancing = false;
  		}
  	}
-@@ -7421,11 +7451,13 @@
+@@ -7072,10 +7102,12 @@
+ * 使用 CSS calc() 表达式为行内所有单词应用逐词点亮的遮罩样式
+ *
+ * 运行环境不支持 Web Animations 驱动 mask-position 时的回退方案，
+-* 依赖播放器在每帧更新 `--amll-player-time` CSS 变量来驱动遮罩移动，
+-* 因此无需外部调度任何动画
++* 主行和伴唱行独立驱动自身的遮罩。变化区间以外保持边界值，防止使整个播放器的样式失效。
+ */
+ var CalcMaskAnimator = class {
++	firstChange = Infinity;
++	lastChange = -Infinity;
++	lastClock = NaN;
+ 	words;
+ 	context;
+ 	constructor(words, context) {
+@@ -7091,6 +7123,13 @@
+ 			const totalAspectStr = `${totalAspect * 100}% 100%`;
+ 			const speed = textWidth / Math.max(Math.abs(endTime - startTime), 1);
+ 			const startPos = paddingLeft - totalWordWidth - fadeWidth / 2;
++			// 从原 clamp 的两个端点反解有效区间。保留前后渐变和 padding，
++			// 并向外取整以抵消 CSS 解析速度值时的浮点舍入。
++			if (speed > 0) {
++				const margin = (paddingLeft + fadeWidth / 2) / speed;
++				this.firstChange = Math.min(this.firstChange, Math.floor(startTime - margin) - 2);
++				this.lastChange = Math.max(this.lastChange, Math.ceil(startTime + textWidth / speed + margin) + 2);
++			}
+ 			const maskPos = `clamp(${-totalWordWidth - fadeWidth}px, ${startPos}px + (var(--amll-player-time) - ${startTime}) * ${speed}px, 0px) 0px`;
+ 			Object.assign(wordEl.style, {
+ 				maskImage,
+@@ -7103,6 +7142,13 @@
+ 				webkitMaskPosition: maskPos
+ 			});
+ 		}
++	}
++	syncPlayerTime(time) {
++		if (!this.words.length) return;
++		const value = this.firstChange === Infinity ? 0 : Math.max(this.firstChange, Math.min(this.lastChange, time));
++		if (value === this.lastClock) return;
++		this.context.lineStyle.setProperty("--amll-player-time", String(value));
++		this.lastClock = value;
+ 	}
+ 	setCurrentTime(_timeRelative, _isPlaying) {}
+ 	pause() {}
+@@ -7421,11 +7467,13 @@
  		}
  	}
  	rebuildStyle() {
@@ -248,7 +291,39 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		}
  	}
  	rebuildElement() {
-@@ -7699,6 +7731,7 @@
+@@ -7593,12 +7641,14 @@
+ 		this.maskAnimator?.dispose();
+ 		const maxEndTime = Math.max(0, ...this.splittedWords.map((w) => w.endTime), this.lyricLine.endTime);
+ 		this.maskAnimator = createLineMaskAnimator(this.splittedWords, {
++			lineStyle: this.element.children[0].style,
+ 			lineStartTime: this.lyricLine.startTime,
+ 			lineEndTime: maxEndTime,
+ 			wordFadeWidth: this.lyricPlayer.getWordFadeWidth(),
+ 			supportMaskImage: this.lyricPlayer.supportMaskImage
+ 		});
+ 		this.maskAnimator.apply();
++		this.maskAnimator.syncPlayerTime?.(this.lyricPlayer.getCurrentTime());
+ 		if (this.isEnabled) {
+ 			const isPlayerRunning = this.lyricPlayer.getIsPlaying?.() ?? true;
+ 			this.enable(this.lyricPlayer.getCurrentTime(), isPlayerRunning);
+@@ -7628,6 +7678,8 @@
+ 		if (scaleMoving) this.isUiDirty = true;
+ 	}
+ 	commitChanges() {
++		// 仅挂载的行会提交。跳转、倒退和滚动重新挂载都直接采用当前媒体时间。
++		this.maskAnimator?.syncPlayerTime?.(this.lyricPlayer.getCurrentTime());
+ 		if (this.isUiDirty) {
+ 			this.rebuildStyle();
+ 			this.isUiDirty = false;
+@@ -7641,6 +7693,7 @@
+ 		this.balancer?.reset();
+ 		this.maskAnimator?.dispose();
+ 		this.maskAnimator = void 0;
++		this.element.children[0]?.style.removeProperty("--amll-player-time");
+ 		for (const realWord of this.splittedWords) {
+ 			for (const a of realWord.elementAnimations) a.cancel();
+ 			for (const sub of realWord.subElements) {
+@@ -7699,6 +7752,7 @@
  * 尽可能贴切 Apple Music for iPad 的歌词效果设计，且做了力所能及的优化措施
  */
  var DomLyricPlayer = class extends LyricPlayerBase {
@@ -256,7 +331,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  	abortController = new AbortController();
  	currentLyricGroups = [];
  	onResize() {
-@@ -7739,6 +7772,12 @@
+@@ -7739,6 +7793,12 @@
  	constructor() {
  		super();
  		this.onResize();
@@ -269,6 +344,14 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		this.element.classList.add("amll-lyric-player", "dom");
  		if (this.disableSpring) this.element.classList.add(lyric_player_module_default.disableSpring);
  		this.element.addEventListener("click", this.onMouseEventHandler, { signal: this.abortController.signal });
+@@ -7807,7 +7867,6 @@
+ 	update(delta = 0) {
+ 		const d = Duration.min(Duration.fromMillis(delta), MAX_FRAME_DELTA);
+ 		super.update(Duration.asMillis(d));
+-		if (!this.supportMaskImage) this.element.style.setProperty("--amll-player-time", `${this.getCurrentTime()}`);
+ 		if (!this.isPageVisible) return;
+ 		for (const group of this.currentLyricGroups) group.update(d);
+ 		for (const group of this.currentLyricGroups) group.commitChanges();
 diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs
 --- a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs
 +++ b/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs
@@ -503,7 +586,50 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  			if (lockAcquired) this.isBalancing = false;
  		}
  	}
-@@ -7454,11 +7484,13 @@
+@@ -7105,10 +7135,12 @@
+ * 使用 CSS calc() 表达式为行内所有单词应用逐词点亮的遮罩样式
+ *
+ * 运行环境不支持 Web Animations 驱动 mask-position 时的回退方案，
+-* 依赖播放器在每帧更新 `--amll-player-time` CSS 变量来驱动遮罩移动，
+-* 因此无需外部调度任何动画
++* 主行和伴唱行独立驱动自身的遮罩。变化区间以外保持边界值，防止使整个播放器的样式失效。
+ */
+ var CalcMaskAnimator = class {
++	firstChange = Infinity;
++	lastChange = -Infinity;
++	lastClock = NaN;
+ 	words;
+ 	context;
+ 	constructor(words, context) {
+@@ -7124,6 +7156,13 @@
+ 			const totalAspectStr = `${totalAspect * 100}% 100%`;
+ 			const speed = textWidth / Math.max(Math.abs(endTime - startTime), 1);
+ 			const startPos = paddingLeft - totalWordWidth - fadeWidth / 2;
++			// 从原 clamp 的两个端点反解有效区间。保留前后渐变和 padding，
++			// 并向外取整以抵消 CSS 解析速度值时的浮点舍入。
++			if (speed > 0) {
++				const margin = (paddingLeft + fadeWidth / 2) / speed;
++				this.firstChange = Math.min(this.firstChange, Math.floor(startTime - margin) - 2);
++				this.lastChange = Math.max(this.lastChange, Math.ceil(startTime + textWidth / speed + margin) + 2);
++			}
+ 			const maskPos = `clamp(${-totalWordWidth - fadeWidth}px, ${startPos}px + (var(--amll-player-time) - ${startTime}) * ${speed}px, 0px) 0px`;
+ 			Object.assign(wordEl.style, {
+ 				maskImage,
+@@ -7136,6 +7175,13 @@
+ 				webkitMaskPosition: maskPos
+ 			});
+ 		}
++	}
++	syncPlayerTime(time) {
++		if (!this.words.length) return;
++		const value = this.firstChange === Infinity ? 0 : Math.max(this.firstChange, Math.min(this.lastChange, time));
++		if (value === this.lastClock) return;
++		this.context.lineStyle.setProperty("--amll-player-time", String(value));
++		this.lastClock = value;
+ 	}
+ 	setCurrentTime(_timeRelative, _isPlaying) {}
+ 	pause() {}
+@@ -7454,11 +7500,13 @@
  		}
  	}
  	rebuildStyle() {
@@ -519,7 +645,39 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		}
  	}
  	rebuildElement() {
-@@ -7732,6 +7764,7 @@
+@@ -7626,12 +7674,14 @@
+ 		this.maskAnimator?.dispose();
+ 		const maxEndTime = Math.max(0, ...this.splittedWords.map((w) => w.endTime), this.lyricLine.endTime);
+ 		this.maskAnimator = createLineMaskAnimator(this.splittedWords, {
++			lineStyle: this.element.children[0].style,
+ 			lineStartTime: this.lyricLine.startTime,
+ 			lineEndTime: maxEndTime,
+ 			wordFadeWidth: this.lyricPlayer.getWordFadeWidth(),
+ 			supportMaskImage: this.lyricPlayer.supportMaskImage
+ 		});
+ 		this.maskAnimator.apply();
++		this.maskAnimator.syncPlayerTime?.(this.lyricPlayer.getCurrentTime());
+ 		if (this.isEnabled) {
+ 			const isPlayerRunning = this.lyricPlayer.getIsPlaying?.() ?? true;
+ 			this.enable(this.lyricPlayer.getCurrentTime(), isPlayerRunning);
+@@ -7661,6 +7711,8 @@
+ 		if (scaleMoving) this.isUiDirty = true;
+ 	}
+ 	commitChanges() {
++		// 仅挂载的行会提交。跳转、倒退和滚动重新挂载都直接采用当前媒体时间。
++		this.maskAnimator?.syncPlayerTime?.(this.lyricPlayer.getCurrentTime());
+ 		if (this.isUiDirty) {
+ 			this.rebuildStyle();
+ 			this.isUiDirty = false;
+@@ -7674,6 +7726,7 @@
+ 		this.balancer?.reset();
+ 		this.maskAnimator?.dispose();
+ 		this.maskAnimator = void 0;
++		this.element.children[0]?.style.removeProperty("--amll-player-time");
+ 		for (const realWord of this.splittedWords) {
+ 			for (const a of realWord.elementAnimations) a.cancel();
+ 			for (const sub of realWord.subElements) {
+@@ -7732,6 +7785,7 @@
  * 尽可能贴切 Apple Music for iPad 的歌词效果设计，且做了力所能及的优化措施
  */
  var DomLyricPlayer = class extends LyricPlayerBase {
@@ -527,7 +685,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  	abortController = new AbortController();
  	currentLyricGroups = [];
  	onResize() {
-@@ -7772,6 +7805,12 @@
+@@ -7772,6 +7826,12 @@
  	constructor() {
  		super();
  		this.onResize();
@@ -540,6 +698,14 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		this.element.classList.add("amll-lyric-player", "dom");
  		if (this.disableSpring) this.element.classList.add(lyric_player_module_default.disableSpring);
  		this.element.addEventListener("click", this.onMouseEventHandler, { signal: this.abortController.signal });
+@@ -7840,7 +7900,6 @@
+ 	update(delta = 0) {
+ 		const d = Duration.min(Duration.fromMillis(delta), MAX_FRAME_DELTA);
+ 		super.update(Duration.asMillis(d));
+-		if (!this.supportMaskImage) this.element.style.setProperty("--amll-player-time", `${this.getCurrentTime()}`);
+ 		if (!this.isPageVisible) return;
+ 		for (const group of this.currentLyricGroups) group.update(d);
+ 		for (const group of this.currentLyricGroups) group.commitChanges();
 diff --git a/node_modules/@applemusic-like-lyrics/core/dist/style.css b/node_modules/@applemusic-like-lyrics/core/dist/style.css
 --- a/node_modules/@applemusic-like-lyrics/core/dist/style.css
 +++ b/node_modules/@applemusic-like-lyrics/core/dist/style.css
