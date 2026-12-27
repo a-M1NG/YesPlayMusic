@@ -38,7 +38,7 @@ export function destination(root, task) {
   const artist = artists.join(', ');
   const numbered = String(trackNo || position).padStart(2, '0');
   let base = artist ? artist + ' - ' + name : name;
-  if (options.template === 'title') base = name;
+  if (options.template === 'titleOnly') base = name;
   if (options.template === 'titleArtist') base = name + ' - ' + artist;
   if (options.template === 'number') base = numbered + ' - ' + base;
   const folders = [];

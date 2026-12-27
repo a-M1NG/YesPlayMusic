@@ -135,9 +135,12 @@ export function lyricsText(payload, mode) {
         : getLyricLineContent(line);
     if (!words) continue;
     result.push(time + words);
-    if (['translation', 'all', 'word'].includes(mode) && line.translatedLyric)
+    if (
+      ['translation', 'allLyrics', 'word'].includes(mode) &&
+      line.translatedLyric
+    )
       result.push(time + line.translatedLyric);
-    if (['roman', 'all', 'word'].includes(mode) && line.romanLyric)
+    if (['roman', 'allLyrics', 'word'].includes(mode) && line.romanLyric)
       result.push(time + line.romanLyric);
   }
   return result.join('\n');

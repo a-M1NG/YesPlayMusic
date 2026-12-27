@@ -53,6 +53,13 @@
         $t('contextMenu.copyUrl')
       }}</div>
       <div
+        v-show="type !== 'cloudDisk' && isElectron"
+        class="item"
+        @click="downloadTrack"
+      >
+        {{ $t('contextMenu.downloadTrack') }}
+      </div>
+      <div
         v-if="extraContextMenuItem.includes('removeTrackFromCloudDisk')"
         class="item"
         @click="removeTrackFromCloudDisk"
@@ -82,6 +89,8 @@ import { isAccountLoggedIn } from '@/utils/auth';
 
 import TrackListItem from '@/components/TrackListItem.vue';
 import ContextMenu from '@/components/ContextMenu.vue';
+import { albumBatch } from '@/utils/downloadTasks';
+import { enqueue } from '@/utils/downloadManager';
 import locale from '@/locale';
 
 export default {
@@ -156,6 +165,9 @@ export default {
   },
   computed: {
     ...mapState(['liked', 'player']),
+    isElectron() {
+      return process.env.IS_ELECTRON === true;
+    },
     isRightClickedTrackLiked() {
       return this.liked.songs.includes(this.rightClickedTrack?.id);
     },
@@ -231,6 +243,13 @@ export default {
     },
     addToQueue() {
       this.player.addTrackToPlayNext(this.rightClickedTrack.id);
+    },
+    downloadTrack() {
+      const context =
+        this.type === 'album'
+          ? { ...albumBatch(this.albumObject, this.tracks), kind: 'single' }
+          : undefined;
+      enqueue([this.rightClickedTrackComputed], context);
     },
     like() {
       this.likeATrack(this.rightClickedTrack.id);
