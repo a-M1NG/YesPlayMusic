@@ -150,6 +150,7 @@ module.exports = {
       nodeIntegration: true,
       externals: ['@unblockneteasemusic/rust-napi'],
       builderOptions: {
+        electronDist: require('./tools/electron/resolve-dist.cjs'),
         productName: 'YesPlayMusic',
         copyright: 'Copyright © YesPlayMusic',
         // compression: "maximum", // 机器好的可以打开，配置压缩，开启后会让 .AppImage 格式的客户端启动缓慢
@@ -164,17 +165,13 @@ module.exports = {
             releaseType: 'draft',
           },
         ],
-        directories: {
-          output: 'dist_electron',
-        },
         mac: {
-          target: [
-            {
-              target: 'dmg',
-              // 三种架构都产出，与上游 Release 的 dmg 一致；本地只想出 arm64 时在命令后加 --arm64
-              arch: ['x64', 'arm64', 'universal'],
-            },
-          ],
+          // 固定的 arch 数组会让 builder 把未请求的架构也加回来。
+          target: process.argv.some(arg =>
+            ['--arm64', '--x64', '--universal'].includes(arg)
+          )
+            ? ['dmg']
+            : [{ target: 'dmg', arch: ['x64', 'arm64', 'universal'] }],
           artifactName: '${productName}-${os}-${version}-${arch}.${ext}',
           category: 'public.app-category.music',
           darkModeSupport: true,

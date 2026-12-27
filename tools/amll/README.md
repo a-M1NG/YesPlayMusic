@@ -90,7 +90,8 @@ NODE_OPTIONS=--openssl-legacy-provider npx vue-cli-service electron:build -p nev
 ```
 
 - `NODE_OPTIONS=--openssl-legacy-provider`：Node 17 及以上，webpack 4 的压缩环节需要这个开关，否则打包阶段会失败。
-- `ELECTRON_CACHE`：可选。electron-builder 默认从 GitHub 下载 Electron 压缩包，网络不通时把已有的压缩包放进任意本地目录，用这个变量指过去即可复用，例如本机放在 `.dev/amll/electron-cache`。
+- 打包器会检查本地 Electron 的版本、平台和架构。没有匹配的安装时，依次查找配置的缓存目录、`.dev/amll/electron-cache/` 和系统 Electron 缓存。可设置 `ELECTRON_CACHE` 指向额外的 ZIP 目录，保留原始文件名，例如 `electron-v13.6.9-darwin-arm64.zip`。
+- `node --test tools/electron/verify-dist.cjs` 离线检查运行时选择和 macOS 架构参数。
 - 产物：`dist_electron/YesPlayMusic-mac-<版本>-arm64.dmg`，版本取自 `package.json` 的 `version`（当前为 0.4.11-beta），同时生成 `.dmg.blockmap`。
 
 ## `.dev/amll/` 部件说明
