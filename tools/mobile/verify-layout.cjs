@@ -23,6 +23,71 @@ const dims = [
 const base = 'http://127.0.0.1:33291';
 fs.mkdirSync(out, { recursive: true });
 const errors = [];
+// 读取实际绘制汉字的字体。只读 font-family 无法识别字体文件解码失败和合成粗体。
+async function renderedFonts(page, samples) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('DOM.enable');
+    await cdp.send('CSS.enable');
+    for (const [, selector] of samples) {
+      await page
+        .locator(selector)
+        .first()
+        .waitFor({ state: 'visible', timeout: 4000 });
+    }
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      );
+    });
+    const { root } = await cdp.send('DOM.getDocument');
+    const rows = [];
+    for (const [label, selector, expectedWeight] of samples) {
+      const { nodeId } = await cdp.send('DOM.querySelector', {
+        nodeId: root.nodeId,
+        selector,
+      });
+      assert.ok(nodeId, label + ' 缺少可见文本节点');
+      const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', {
+        nodeId,
+      });
+      const { text, weight } = await page
+        .locator(selector)
+        .first()
+        .evaluate(el => ({
+          text: el.textContent.trim(),
+          weight: Number(getComputedStyle(el).fontWeight),
+        }));
+      rows.push({ label, text, weight, expectedWeight, fonts });
+    }
+    return rows;
+  } finally {
+    await cdp.detach();
+  }
+}
+
+function checkFonts(rows) {
+  for (const { label, text, weight, expectedWeight, fonts } of rows) {
+    const expected =
+      expectedWeight === 600 ? 'PingFangSC-Semibold' : 'PingFangSC-Regular';
+    assert.equal(weight, expectedWeight, label + ' CSS 字重');
+    const chinese = (text.match(/[一-鿿]/gu) || []).length;
+    assert.ok(chinese > 0, label + ' 必须实际渲染本地汉字样本');
+    const matches = fonts.filter(
+      font =>
+        font.isCustomFont &&
+        (font.postScriptName
+          ? font.postScriptName === expected
+          : /PingFang\s*SC|苹方/.test(font.familyName))
+    );
+    assert.ok(
+      matches.reduce((total, font) => total + font.glyphCount, 0) >= chinese,
+      label + ' 应使用内置 ' + expected + '，实际为 ' + JSON.stringify(fonts)
+    );
+  }
+}
+
 async function checkPortrait(page, name, report, width) {
   const controls = page.locator(
     '.lyrics-page.tablet-portrait .left-side .controls'
@@ -504,6 +569,21 @@ async function run() {
           );
           await page.waitForTimeout(220);
         };
+        const coverFonts =
+          width === 640
+            ? await renderedFonts(page, [
+                [
+                  '封面歌名',
+                  '.lyrics-page .left-side .track-info .title > :first-child',
+                  600,
+                ],
+                [
+                  '封面歌手',
+                  '.lyrics-page .left-side .track-info .subtitle > :first-child',
+                  400,
+                ],
+              ])
+            : null;
         const shrink =
           width === 640
             ? await captureHero(
@@ -535,6 +615,27 @@ async function run() {
             );
           });
         assert.ok(await live(), name + ' lyric pane not ready');
+        if (coverFonts) {
+          const lyricFonts = await renderedFonts(page, [
+            [
+              '逐字歌词',
+              '.amll-lyric-player [class*="lyricMainLine"][class*="active"] span:not(:has(span)):not(:empty)',
+              600,
+            ],
+            [
+              '歌词译文',
+              '.amll-lyric-player [class*="lyricLine"][class*="active"] > [class*="lyricSubLine"]:not(:empty)',
+              600,
+            ],
+            ['歌词顶部歌名', '.lyrics-page .lyric-topbar-title', 600],
+          ]);
+          const rows = [...coverFonts, ...lyricFonts];
+          fs.writeFileSync(
+            path.join(out, name + '-fonts.json'),
+            JSON.stringify(rows, null, 2)
+          );
+          checkFonts(rows);
+        }
         await page.screenshot({ path: path.join(out, name + '-lyrics.png') });
         await rotate(height, width);
         await checkLayout(tablet ? 'split' : 'stacked');
