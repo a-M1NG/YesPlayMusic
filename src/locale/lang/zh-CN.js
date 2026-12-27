@@ -103,6 +103,9 @@ export default {
     nextUp: '即将播放',
   },
   player: {
+    playMode: '播放模式',
+    inOrder: '顺序播放',
+    dislike: '不喜欢',
     like: '喜欢',
     unlike: '取消喜欢',
     previous: '上一首',

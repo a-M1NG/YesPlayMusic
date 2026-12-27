@@ -98,6 +98,9 @@ export default {
     nextUp: 'Sıradaki',
   },
   player: {
+    playMode: 'Çalma modu',
+    inOrder: 'Sırayla çal',
+    dislike: 'Beğenme',
     like: 'Beğen',
     unlike: 'Aksine',
     previous: 'Önceki Müzik',

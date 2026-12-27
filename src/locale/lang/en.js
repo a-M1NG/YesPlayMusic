@@ -102,6 +102,9 @@ export default {
     nextUp: 'Next Up',
   },
   player: {
+    playMode: 'Playback mode',
+    inOrder: 'Play in order',
+    dislike: 'Dislike',
     like: 'Like',
     unlike: 'Unlike',
     previous: 'Previous Song',

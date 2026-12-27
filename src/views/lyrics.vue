@@ -6,7 +6,7 @@
         'no-lyric': noLyric,
         'is-stacked': !lyricsSplit,
         'tablet-split': isTablet && lyricsSplit,
-        'tablet-portrait': isTablet && !isLandscape,
+        'tablet-portrait': tabletPortrait,
         'wide-cover': !lyricsSplit && isLandscape,
         'pane-cover': mobilePane === 'cover',
         'pane-lyric': mobilePane === 'lyric',
@@ -115,7 +115,38 @@
                   </span>
                 </div>
               </div>
-              <div class="top-right">
+              <div v-if="tabletPortrait" class="tablet-meta">
+                <button
+                  class="tablet-favorite"
+                  :class="{ active: player.isCurrentTrackLiked }"
+                  :aria-pressed="player.isCurrentTrackLiked"
+                  :aria-label="
+                    $t(
+                      player.isCurrentTrackLiked
+                        ? 'player.unlike'
+                        : 'player.like'
+                    )
+                  "
+                  @click.stop="likeATrack(player.currentTrack.id)"
+                >
+                  <span
+                    ><svg-icon
+                      :icon-class="
+                        player.isCurrentTrackLiked
+                          ? 'tablet-star-fill'
+                          : 'tablet-star'
+                      "
+                  /></span>
+                </button>
+                <button
+                  class="tablet-more"
+                  aria-haspopup="menu"
+                  :aria-label="$t('artist.showMore')"
+                  @click.stop="openMoreMenu"
+                  ><span><svg-icon icon-class="tablet-more" /></span
+                ></button>
+              </div>
+              <div v-else class="top-right">
                 <div class="volume-control">
                   <button-icon :title="$t('player.mute')" @click.native="mute">
                     <svg-icon v-show="volume > 0.5" icon-class="volume" />
@@ -188,7 +219,77 @@
                 }}</span
               >
             </div>
-            <div class="media-controls">
+            <div v-if="tabletPortrait" class="media-controls tablet-actions">
+              <button
+                class="primary-action media-previous-button"
+                :aria-label="
+                  $t(player.isPersonalFM ? 'player.dislike' : 'player.previous')
+                "
+                @click.stop="
+                  player.isPersonalFM ? moveToFMTrash() : playPrevTrack()
+                "
+              >
+                <svg-icon
+                  :icon-class="
+                    player.isPersonalFM ? 'thumbs-down' : 'tablet-previous'
+                  "
+                />
+              </button>
+              <button
+                id="play"
+                class="primary-action"
+                :aria-label="
+                  $t(player.playing ? 'player.pause' : 'player.play')
+                "
+                :title="$t(player.playing ? 'player.pause' : 'player.play')"
+                @click.stop="playOrPause"
+              >
+                <svg-icon
+                  :icon-class="player.playing ? 'tablet-pause' : 'tablet-play'"
+                />
+              </button>
+              <button
+                class="primary-action media-next-button"
+                :aria-label="$t('player.next')"
+                @click.stop="playNextTrack"
+                ><svg-icon icon-class="tablet-next"
+              /></button>
+              <button
+                class="secondary-action tablet-lyrics"
+                :aria-label="$t('settings.lyric')"
+                @click.stop="switchPane('lyric')"
+                ><svg-icon icon-class="tablet-lyrics"
+              /></button>
+              <button
+                class="secondary-action tablet-mode"
+                :disabled="player.isPersonalFM"
+                :class="{
+                  active: player.repeatMode !== 'off' || player.shuffle,
+                }"
+                :aria-label="$t('player.playMode')"
+                aria-haspopup="menu"
+                @click.stop="$refs.modeMenu.openMenu($event)"
+              >
+                <svg-icon
+                  :icon-class="
+                    player.shuffle
+                      ? 'shuffle'
+                      : player.repeatMode === 'one'
+                      ? 'repeat-1'
+                      : 'repeat'
+                  "
+                />
+              </button>
+              <button
+                class="secondary-action media-queue-button"
+                :disabled="player.isPersonalFM"
+                :aria-label="$t('player.nextUp')"
+                :title="$t('player.nextUp')"
+                @click.stop="goToNextTracksPage"
+                ><svg-icon icon-class="tablet-queue"
+              /></button>
+            </div>
+            <div v-else class="media-controls">
               <div class="media-side-left">
                 <button-icon
                   v-show="!player.isPersonalFM"
@@ -512,8 +613,9 @@
       <!-- 封面面板右上角的更多入口，触摸设备上承担喜欢与收藏操作 -->
       <div
         v-show="
-          (isTablet && lyricsSplit) ||
-          (!lyricsSplit && (mobilePane === 'cover' || heroRunning))
+          !tabletPortrait &&
+          ((isTablet && lyricsSplit) ||
+            (!lyricsSplit && (mobilePane === 'cover' || heroRunning)))
         "
         class="more-button"
         @click.stop="openMoreMenu"
@@ -524,6 +626,7 @@
       </div>
       <button
         v-if="
+          !tabletPortrait &&
           ((isTablet && lyricsSplit) ||
             (!lyricsSplit && mobilePane === 'cover')) &&
           isShowLyricTypeSwitch &&
@@ -542,7 +645,41 @@
       >
       <!-- 零尺寸锚点：ContextMenu 的根节点铺满父级，不能让它参与歌词页的布局 -->
       <div class="more-menu-anchor">
+        <ContextMenu v-if="tabletPortrait" ref="modeMenu">
+          <div class="item" @click="chooseRepeat('off')"
+            >{{ player.repeatMode === 'off' ? '✓ ' : ''
+            }}{{ $t('player.inOrder') }}</div
+          >
+          <div class="item" @click="chooseRepeat('on')"
+            >{{ player.repeatMode === 'on' ? '✓ ' : ''
+            }}{{ $t('player.repeat') }}</div
+          >
+          <div class="item" @click="chooseRepeat('one')"
+            >{{ player.repeatMode === 'one' ? '✓ ' : ''
+            }}{{ $t('player.repeatTrack') }}</div
+          >
+          <hr />
+          <div class="item" @click="switchShuffle"
+            >{{ player.shuffle ? '✓ ' : '' }}{{ $t('player.shuffle') }}</div
+          >
+        </ContextMenu>
         <ContextMenu ref="moreMenu">
+          <div
+            v-if="
+              tabletPortrait &&
+              isShowLyricTypeSwitch &&
+              settings.showLyricsTranslation
+            "
+            class="item"
+            @click="switchLyricType"
+            >{{
+              $t(
+                lyricType === 'translation'
+                  ? 'player.PronunciationLyric'
+                  : 'player.translationLyric'
+              )
+            }}</div
+          >
           <div v-if="canDownloadTrack" class="item" @click="downloadCurrent">
             {{ $t('contextMenu.downloadTrack') }}
           </div>
@@ -676,6 +813,9 @@ export default {
   },
   computed: {
     ...mapState(['player', 'settings', 'showLyrics']),
+    tabletPortrait() {
+      return this.isTablet && !this.isLandscape && !this.lyricsSplit;
+    },
     canDownloadTrack() {
       return (
         supportsDownloads &&
@@ -1698,6 +1838,9 @@ export default {
     },
     moveToFMTrash() {
       this.player.moveToFMTrash();
+    },
+    chooseRepeat(mode) {
+      this.player.repeatMode = mode;
     },
     switchRepeatMode() {
       this.player.switchRepeatMode();
@@ -2726,20 +2869,206 @@ export default {
       display: none;
     }
   }
-  &.tablet-portrait .left-side {
-    --lyrics-cover-size: min(
-      76vw,
-      calc(var(--usable-width) - 48px),
-      max(158px, calc(var(--room) - 468px)),
-      52vh,
+  // 平板竖屏的三段留白由可用高度决定，左右边界沿用封面宽度。
+  &.tablet-portrait {
+    --tablet-width: min(
+      calc(var(--usable-width) * 0.72),
+      calc(var(--room) * 0.5),
+      max(158px, calc(var(--room) - 342px)),
       42rem
     );
-    > div {
-      width: min(100%, max(var(--lyrics-cover-size), 20rem));
+    .back-button {
+      opacity: 0.48;
+      --pane-fade-opacity: 0.48;
+      left: calc(var(--safe-left) + 8px);
+      .svg-icon {
+        width: 18px;
+        height: 18px;
+      }
     }
-    .controls .media-controls {
-      max-width: 28rem;
-      align-self: center;
+    .left-side {
+      --lyrics-cover-size: var(--tablet-width);
+      padding: clamp(16px, calc(var(--room) * 0.035), 54px)
+        calc(var(--safe-right) + 16px)
+        calc(var(--safe-bottom) + clamp(12px, calc(var(--room) * 0.024), 42px))
+        calc(var(--safe-left) + 16px);
+      > div {
+        flex: 1 0 auto;
+        width: min(100%, max(var(--tablet-width), min(320px, 100%)));
+        gap: clamp(18px, calc(var(--room) * 0.053), 64px);
+        margin: 0;
+      }
+      .cover {
+        .cover-container,
+        .cover-image ::v-deep .fade-image-layer {
+          border-radius: clamp(9px, 1.5vw, 16px);
+        }
+        .cover-container {
+          box-shadow: 0 9px 21px rgba(0, 0, 0, 0.24),
+            0 1px 3px rgba(0, 0, 0, 0.14);
+        }
+        .shadow {
+          opacity: 0.38;
+        }
+      }
+      .controls {
+        flex: 1 0 auto;
+        .top-part .track-info {
+          padding: 0 12px 0 0;
+          .title,
+          .subtitle {
+            font-size: clamp(18px, 3.1vw, 24px);
+            line-height: 1.23;
+          }
+          .title {
+            font-weight: 600;
+            opacity: 1;
+          }
+          .subtitle {
+            font-weight: 400;
+            margin-top: 2px;
+            opacity: 0.66;
+          }
+        }
+        .tablet-meta {
+          display: flex;
+          flex: none;
+          margin-right: -8px;
+          button {
+            width: 46px;
+            height: 48px;
+            padding: 0;
+            display: grid;
+            place-items: center;
+            color: inherit;
+          }
+          span {
+            width: 29px;
+            height: 29px;
+            border-radius: 50%;
+            display: grid;
+            place-items: center;
+            background: rgba(127, 127, 127, 0.24);
+            transition: transform 0.18s, background 0.2s;
+          }
+          button:active span {
+            transform: scale(0.89);
+          }
+          .tablet-favorite .svg-icon {
+            width: 16px;
+            height: 16px;
+          }
+          .tablet-favorite.active span {
+            background: var(--color-text);
+            color: var(--color-body-bg);
+          }
+          .tablet-more .svg-icon {
+            width: 4px;
+            height: 16px;
+          }
+        }
+        .progress-bar {
+          margin-top: clamp(5px, calc(var(--room) * 0.014), 19px);
+          .slider {
+            padding: 6px 0;
+          }
+          ::v-deep .vue-slider-rail {
+            border-radius: 10px;
+            height: 7px;
+            opacity: 1;
+            background-color: rgba(127, 127, 127, 0.3);
+          }
+          ::v-deep .vue-slider-process {
+            border-radius: 10px;
+            background-color: var(--color-text);
+            opacity: 0.7;
+          }
+          .progress-time {
+            opacity: 0.48;
+            font-size: clamp(13px, 2vw, 16px);
+            line-height: 1.4;
+          }
+        }
+        .tablet-actions {
+          width: min(100%, 51vw, 26rem);
+          flex: 0 0 auto;
+          align-self: center;
+          margin-top: auto;
+          padding-top: clamp(8px, calc(var(--room) * 0.018), 30px);
+          row-gap: clamp(5px, calc(var(--room) * 0.05), 70px);
+          button {
+            color: inherit;
+            padding: 0;
+            display: grid;
+            place-items: center;
+            border-radius: 16px;
+            transition: transform 0.16s, opacity 0.18s;
+            touch-action: manipulation;
+          }
+          button:active {
+            transform: scale(0.9);
+          }
+          button:disabled {
+            opacity: 0.28;
+          }
+          .primary-action {
+            width: min(100%, 88px);
+            height: clamp(66px, calc(var(--room) * 0.091), 100px);
+          }
+          .secondary-action {
+            width: min(100%, 76px);
+            height: clamp(48px, calc(var(--room) * 0.069), 78px);
+            opacity: 0.68;
+          }
+          .secondary-action.active {
+            opacity: 1;
+          }
+          .svg-icon {
+            opacity: 1;
+          }
+          .media-previous-button .svg-icon,
+          .media-next-button .svg-icon {
+            width: clamp(40px, 7vw, 54px);
+            height: auto;
+            aspect-ratio: 45/26;
+          }
+          #play .svg-icon {
+            width: clamp(29px, 5vw, 39px);
+            height: auto;
+            aspect-ratio: 32/39;
+          }
+          .tablet-lyrics .svg-icon {
+            width: 22px;
+            height: 21px;
+          }
+          .tablet-mode .svg-icon {
+            width: 24px;
+            height: 23px;
+          }
+          .media-queue-button {
+            grid-column: 3;
+          }
+          .media-queue-button .svg-icon {
+            width: 22px;
+            height: 17px;
+          }
+        }
+      }
+    }
+    &[data-theme='dark'] .left-side .controls {
+      .tablet-meta span {
+        background: rgba(215, 235, 255, 0.19);
+      }
+      .tablet-meta .tablet-favorite.active span {
+        background: #fff;
+        color: #22577b;
+      }
+      .progress-bar ::v-deep .vue-slider-rail {
+        background: rgba(210, 232, 255, 0.28);
+      }
+      .progress-bar ::v-deep .vue-slider-process {
+        background: #e3f3ff;
+      }
     }
   }
   &.wide-cover .left-side {

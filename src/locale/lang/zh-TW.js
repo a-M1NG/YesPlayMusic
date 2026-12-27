@@ -99,6 +99,9 @@ export default {
     nextUp: '即將播放',
   },
   player: {
+    playMode: '播放模式',
+    inOrder: '依序播放',
+    dislike: '不喜歡',
     like: '喜歡',
     unlike: '取消喜歡',
     previous: '上一首',
