@@ -204,7 +204,7 @@ export default class {
   }
   set progress(value) {
     if (this._howler) {
-      this._howler.seek(value);
+      this.seek(value, false);
       if (isCreateMpris) {
         ipcRenderer?.send('seeked', this._howler.seek());
       }
@@ -221,7 +221,7 @@ export default class {
     if (this._enabled) {
       // 恢复当前播放歌曲
       this._replaceCurrentTrack(this.currentTrackID, false).then(() => {
-        this._howler?.seek(localStorage.getItem('playerCurrentTrackTime') ?? 0);
+        this.seek(localStorage.getItem('playerCurrentTrackTime') ?? 0, false);
       }); // update audio source and init howler
       this._initMediaSession();
     }
@@ -370,7 +370,7 @@ export default class {
             // 如果 replaced 为 false，代表当前的 track 已经不是这里想要替换的track
             // 此时则不修改当前的歌曲进度
             if (replaced) {
-              this._howler?.seek(t);
+              this.seek(t, false);
               this.play();
             }
           }
@@ -918,8 +918,15 @@ export default class {
     if (isCreateMpris && sendMpris && time) {
       ipcRenderer?.send('seeked', time);
     }
-    if (time !== null) {
-      this._howler?.seek(time);
+    if (time !== null && this._howler) {
+      const audio = this._howler;
+      // 加载或等待开始播放时，Howler 会将跳转排队，等媒体时间实际改变后再唤醒歌词。
+      if (Number(time) >= 0)
+        audio.once('seek', () => {
+          if (this._howler === audio)
+            window.dispatchEvent(new Event('ypm-lyric-seek'));
+        });
+      audio.seek(time);
       if (this._playing)
         this._playDiscordPresence(this._currentTrack, this.seek(null, false));
     }
