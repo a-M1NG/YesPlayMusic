@@ -436,7 +436,9 @@ function stop(task, pause) {
     missing.delete(task);
     clearTimeout(timers.get(task.id));
     timers.delete(task.id);
-    if (!pause && (task.received || task.attempts)) discard(task);
+    // 移动端在下一次进度轮询前就可能接收了数据，暂停任务也要通知服务。
+    if (!pause && (task.received || task.attempts || task.status === 'paused'))
+      discard(task);
     task.status = status;
     save(task);
   }

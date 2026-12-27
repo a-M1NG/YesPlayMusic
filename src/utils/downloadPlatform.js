@@ -107,7 +107,10 @@ async function transfer(task) {
   try {
     const session = await storage.getSession();
     job.session = session;
-    if (job.stop) return { status: job.stop };
+    if (job.stop) {
+      if (job.stop === 'cancelled') await release(true);
+      return { status: job.stop };
+    }
     if (
       !task.repair &&
       known?.info &&
