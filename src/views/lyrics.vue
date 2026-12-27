@@ -101,7 +101,7 @@
                   <span v-else>
                     {{ artist.name }}
                   </span>
-                  <span v-if="album.id !== 0">
+                  <span v-if="album.id !== 0" class="album">
                     -
                     <router-link
                       :to="`/album/${album.id}`"
@@ -159,7 +159,9 @@
               </div>
             </div>
             <div class="progress-bar">
-              <span>{{ formatTrackTime(player.progress) || '0:00' }}</span>
+              <span class="progress-time elapsed">{{
+                formatTrackTime(player.progress) || '0:00'
+              }}</span>
               <div class="slider">
                 <vue-slider
                   v-model="player.progress"
@@ -175,7 +177,13 @@
                   :silent="true"
                 ></vue-slider>
               </div>
-              <span>{{ formatTrackTime(player.currentTrackDuration) }}</span>
+              <span class="progress-time remaining"
+                >-{{
+                  formatTrackTime(
+                    Math.max(0, player.currentTrackDuration - player.progress)
+                  )
+                }}</span
+              >
             </div>
             <div class="media-controls">
               <div class="media-side-left">
@@ -202,6 +210,7 @@
               <div class="middle">
                 <button-icon
                   v-show="!player.isPersonalFM"
+                  class="media-previous-button"
                   :title="$t('player.previous')"
                   @click.native="playPrevTrack"
                 >
@@ -209,6 +218,7 @@
                 </button-icon>
                 <button-icon
                   v-show="player.isPersonalFM"
+                  class="media-previous-button"
                   title="不喜欢"
                   @click.native="moveToFMTrash"
                 >
@@ -222,10 +232,22 @@
                   <svg-icon :icon-class="player.playing ? 'pause' : 'play'" />
                 </button-icon>
                 <button-icon
+                  class="media-next-button"
                   :title="$t('player.next')"
                   @click.native="playNextTrack"
                 >
                   <svg-icon icon-class="next" />
+                </button-icon>
+                <button-icon
+                  class="media-queue-button"
+                  :title="$t('player.nextUp')"
+                  :class="{
+                    active: $route.name === 'next',
+                    disabled: player.isPersonalFM,
+                  }"
+                  @click.native="goToNextTracksPage"
+                >
+                  <svg-icon icon-class="list" />
                 </button-icon>
               </div>
               <div class="media-side-right">
@@ -1051,6 +1073,10 @@ export default {
         this.mobilePane = pane;
         return;
       }
+      const fromRadius = this.readHeroRadius(
+        fromElement,
+        this.mobilePane === 'lyric' ? HERO_THUMBNAIL_RADIUS : HERO_COVER_RADIUS
+      );
       this.cancelHero();
       this.stopHeroSettling();
       this.heroRunning = true;
@@ -1061,7 +1087,7 @@ export default {
           top: `${fromRect.top}px`,
           width: `${fromRect.width}px`,
           height: `${fromRect.height}px`,
-          borderRadius: `${Math.min(HERO_COVER_RADIUS, fromRect.width / 2)}px`,
+          borderRadius: `${Math.min(fromRadius, fromRect.width / 2)}px`,
           transform: 'translate3d(0, 0, 0) scale(1)',
           transition: `transform ${HERO_DURATION}ms ${HERO_EASING}, border-radius ${HERO_DURATION}ms ${HERO_EASING}`,
         },
@@ -1079,24 +1105,36 @@ export default {
         this.finishHero();
         return;
       }
+      const toRadius = this.readHeroRadius(
+        toElement,
+        pane === 'lyric' ? HERO_THUMBNAIL_RADIUS : HERO_COVER_RADIUS
+      );
       if (pane === 'lyric' && this.lyricAlignPromise) {
         // 重排结束前先让 Hero 停在起点，避免浏览器恢复渲染时过渡已经走掉半程
         await this.lyricAlignPromise;
         this.lyricAlignPromise = null;
         if (!this.hero) return;
       }
-      this.startHero(fromRect, toRect);
+      this.startHero(fromRect, toRect, toRadius);
+    },
+    /** 读取元素实际圆角；目标元素不可用时回退到对应布局的圆角常量 */
+    readHeroRadius(element, fallback) {
+      if (!element) return fallback;
+      const radius = Number.parseFloat(
+        window.getComputedStyle(element).borderTopLeftRadius
+      );
+      return Number.isFinite(radius) ? radius : fallback;
     },
     /**
      * 目标元素尚未完成布局时的兜底矩形。
-     * 封面用 min(92vw, 58vmin) 与封面面板内容位置计算，缩略图按顶部信息条位置推算。
+     * 封面用 min(92vw, 72vmin) 与封面面板内容位置计算，缩略图按顶部信息条位置推算。
      */
     getHeroFallbackRect(pane) {
       const viewport = window.visualViewport || window;
       const width = viewport.width || window.innerWidth;
       const height = viewport.height || window.innerHeight;
       if (pane === 'cover') {
-        const size = Math.min(width * 0.92, Math.min(width, height) * 0.58);
+        const size = Math.min(width * 0.92, Math.min(width, height) * 0.72);
         const inner = document.querySelector('.left-side > div');
         if (inner) {
           const rect = inner.getBoundingClientRect();
@@ -1134,13 +1172,13 @@ export default {
      * 起始样式已经由 switchPane 与面板切换一起提交；这里先强制浏览器算一次
      * 起始位置的样式，再写目标值，过渡才会从当前位置连续开始。
      */
-    startHero(fromRect, toRect) {
+    startHero(fromRect, toRect, toRadius) {
       const scale = toRect.width / fromRect.width;
       const targetTransform = `translate3d(${toRect.left - fromRect.left}px, ${
         toRect.top - fromRect.top
       }px, 0) scale(${scale})`;
-      // 图层缩小后圆角也会跟着缩小，按缩放比补偿，视觉半径才与缩略图一致
-      const targetRadius = `${HERO_THUMBNAIL_RADIUS / scale}px`;
+      // 图层缩放会同步缩放圆角，按目标元素的实际圆角补偿，交接时不会跳变
+      const targetRadius = `${toRadius / scale}px`;
       window.requestAnimationFrame(() => {
         if (!this.hero) return;
         const layer = this.$refs.heroLayer;
@@ -1423,6 +1461,13 @@ export default {
         this.player.playNextFMTrack();
       } else {
         this.player.playNextTrack();
+      }
+    },
+    goToNextTracksPage() {
+      if (this.player.isPersonalFM) return;
+      this.closeLyricsPage();
+      if (this.$route.name !== 'next') {
+        this.$router.push({ name: 'next' });
       }
     },
     async getLyric() {
@@ -1983,6 +2028,10 @@ export default {
         }
       }
 
+      .media-queue-button {
+        display: none;
+      }
+
       .lyric-switch-icon {
         color: var(--color-text);
         font-size: 14px;
@@ -2380,11 +2429,14 @@ export default {
   overflow: hidden;
 
   .left-side {
+    --lyrics-cover-size: min(92vw, 32vh, 72vmin);
+    --cover-top-space: 14vh;
+    --cover-info-space: 8vh;
     width: 100%;
     height: 100%;
     margin: 0;
-    padding: 3.25rem calc(var(--safe-right) + 1rem)
-      calc(var(--safe-bottom) + 10vh) calc(var(--safe-left) + 1rem);
+    padding: var(--cover-top-space) calc(var(--safe-right) + 1rem)
+      calc(var(--safe-bottom) + 4vh) calc(var(--safe-left) + 1rem);
     flex-direction: column;
     align-items: center;
     justify-content: flex-start;
@@ -2395,8 +2447,10 @@ export default {
       display: flex;
       flex-direction: column;
       align-items: center;
-      width: min(92vw, 30rem);
-      margin: auto 0;
+      width: min(92vw, 100%);
+      min-height: 100%;
+      height: auto;
+      margin: 0;
     }
 
     .date {
@@ -2404,16 +2458,21 @@ export default {
     }
 
     .cover {
-      --lyrics-cover-size: min(92vw, 66vmin);
+      --lyrics-cover-size: min(92vw, 32vh, 72vmin);
       margin-top: 0;
       cursor: pointer;
     }
 
     .controls {
       max-width: none;
-      width: 100%;
-      margin-top: clamp(1.5rem, 5vmin, 2.5rem);
-      text-align: center;
+      width: var(--lyrics-cover-size);
+      max-width: 100%;
+      margin: var(--cover-info-space) auto 0;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 auto;
+      min-height: auto;
 
       .title {
         margin-top: 0;
@@ -2424,23 +2483,28 @@ export default {
         font-size: var(--font-body);
       }
 
+      .subtitle .album {
+        display: none;
+      }
+
       .top-part {
-        // 三段宽度：封面最窄，信息行 92% 居中，进度条与播放控制占满整行
-        width: 92%;
-        margin: 0 auto;
+        width: 100%;
+        padding: 0 0.5rem;
+        box-sizing: border-box;
         justify-content: space-between;
-        align-items: center;
+        align-items: flex-start;
 
         .track-info {
-          flex: 1 1 12rem;
+          flex: 1 1 0;
           min-width: 0;
+          padding-right: 0.5rem;
           text-align: left;
         }
 
         .top-right {
           display: flex;
           align-items: center;
-          gap: 0.25rem;
+          gap: 0.5rem;
         }
 
         // 触摸设备没有音量硬件入口，音量条在封面面板隐藏
@@ -2451,10 +2515,13 @@ export default {
         .buttons {
           display: flex;
           align-items: center;
+          gap: 0.5rem;
 
           button {
-            min-width: 3rem;
-            min-height: 3rem;
+            width: 2.75rem;
+            height: 2.75rem;
+            min-width: 2.75rem;
+            min-height: 2.75rem;
             margin: 0;
           }
 
@@ -2467,40 +2534,130 @@ export default {
 
       .progress-bar {
         width: 100%;
-        margin-top: clamp(1rem, 4vmin, 1.75rem);
+        margin-top: 1.25rem;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        row-gap: 0.5rem;
 
-        span {
+        .slider {
+          grid-column: 1 / -1;
+          grid-row: 1;
+          width: 100%;
+          min-width: 0;
+          padding: 0;
+        }
+
+        .progress-time {
           font-size: 0.8125rem;
+          opacity: 0.58;
+          grid-row: 2;
+        }
+
+        .elapsed {
+          text-align: left;
+        }
+
+        .remaining {
+          text-align: right;
         }
       }
 
       .media-controls {
+        position: relative;
         width: 100%;
-        margin-top: clamp(1.5rem, 6vmin, 2.5rem);
-        gap: clamp(0.5rem, 2vw, 1rem);
+        margin-top: auto;
+        padding: 0;
+        box-sizing: border-box;
+        grid-template-columns: repeat(3, auto);
+        grid-template-rows: auto auto;
+        justify-content: center;
+        column-gap: clamp(0.75rem, 4vw, 1.25rem);
+        row-gap: 7vh;
+
+        .media-side-left,
+        .media-side-right,
+        .middle {
+          display: contents;
+        }
+
+        .button-icon {
+          min-width: 3.375rem;
+          min-height: 3.375rem;
+          margin: 0;
+          justify-self: center;
+        }
 
         .media-side-left .button-icon,
-        .media-side-right .button-icon,
-        .middle button {
-          min-width: 3rem;
-          min-height: 3rem;
-          margin: 0;
+        .media-side-right > .button-icon:first-child,
+        .media-queue-button {
+          min-width: 2.75rem;
+          min-height: 2.75rem;
+          opacity: 0.62;
+        }
+
+        .media-side-left .button-icon.active,
+        .media-side-right > .button-icon.active,
+        .media-queue-button.active {
+          opacity: 0.92;
+        }
+
+        .media-side-left .button-icon {
+          grid-column: 1;
+          grid-row: 2;
+        }
+
+        .media-side-right > .button-icon:first-child {
+          grid-column: 3;
+          grid-row: 2;
+        }
+
+        .media-side-right > .button-icon:not(:first-child) {
+          position: absolute;
+          top: 0.5rem;
+          right: 0;
+          min-width: 2.75rem;
+          min-height: 2.75rem;
+        }
+
+        .media-previous-button {
+          grid-column: 1;
+          grid-row: 1;
+        }
+
+        #play {
+          grid-column: 2;
+          grid-row: 1;
+          min-width: 3.75rem;
+          min-height: 3.75rem;
+        }
+
+        .media-next-button {
+          grid-column: 3;
+          grid-row: 1;
+        }
+
+        .media-queue-button {
+          display: flex;
+          grid-column: 2;
+          grid-row: 2;
         }
 
         .media-side-left .svg-icon,
-        .media-side-right .svg-icon {
-          height: 1.5rem;
-          width: 1.5rem;
+        .media-side-right .svg-icon,
+        .media-queue-button .svg-icon {
+          height: 1.25rem;
+          width: 1.25rem;
         }
 
-        .middle {
-          padding: 0;
-          gap: clamp(0.25rem, 1.5vw, 0.75rem);
+        .media-previous-button .svg-icon,
+        .media-next-button .svg-icon {
+          height: 1.3125rem;
+          width: 1.3125rem;
+        }
 
-          button#play .svg-icon {
-            height: 2.25rem;
-            width: 2.25rem;
-          }
+        #play .svg-icon {
+          height: 1.875rem;
+          width: 1.875rem;
         }
       }
     }
@@ -2546,6 +2703,18 @@ export default {
 
   .more-button {
     --pane-fade-opacity: 0.88;
+  }
+
+  @media (min-aspect-ratio: 3 / 5) and (min-height: 40rem) {
+    .left-side {
+      --lyrics-cover-size: min(90vw, 75vmin);
+      --cover-top-space: 5vh;
+      --cover-info-space: 2vh;
+
+      .cover {
+        --lyrics-cover-size: min(90vw, 75vmin);
+      }
+    }
   }
 }
 

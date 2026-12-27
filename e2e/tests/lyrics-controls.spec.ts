@@ -32,10 +32,12 @@ type HeroSample = {
   scale: number | null;
   tx: number | null;
   ty: number | null;
+  borderRadius: number | null;
   target: {
     visibility: string;
     opacity: string;
     display: string;
+    borderRadius: number;
     rect: {
       x: number;
       y: number;
@@ -136,86 +138,80 @@ async function waitForVisibleLyricLine(page: Page) {
  * 再退回行内没有文字的区域；文字判定与 onLyricClickCapture 保持一致。
  */
 async function findBlankLyricPosition(page: Page) {
-  return page
-    .locator('.lyrics-page .lyrics-body')
-    .evaluate(element => {
-      const bodyRect = element.getBoundingClientRect();
-      if (bodyRect.width === 0 || bodyRect.height === 0) return null;
-      const topbar = document.querySelector('.lyrics-page .lyric-topbar');
-      const controls = document.querySelector('.lyrics-page .lyric-controls');
-      const controlsVisible = Boolean(
-        controls && controls.classList.contains('is-visible')
-      );
-      const minY =
-        Math.max(
-          bodyRect.top,
-          topbar ? topbar.getBoundingClientRect().bottom : bodyRect.top
-        ) + 6;
-      const maxY =
-        Math.min(
-          bodyRect.bottom,
-          controlsVisible
-            ? controls.getBoundingClientRect().top
-            : bodyRect.bottom
-        ) - 6;
-      if (maxY <= minY) return null;
-      const player = document.querySelector('.amll-lyric-player');
-      const lineRects = player
-        ? Array.from(player.querySelectorAll('[class*="lyricLineWrapper"]'))
-            .map(wrapper => wrapper.getBoundingClientRect())
-            .filter(rect => rect.width > 0 && rect.height > 0)
-        : [];
-      const isBlocked = (x: number, y: number) => {
-        const target = document.elementFromPoint(x, y);
-        if (!target) return true;
+  return page.locator('.lyrics-page .lyrics-body').evaluate(element => {
+    const bodyRect = element.getBoundingClientRect();
+    if (bodyRect.width === 0 || bodyRect.height === 0) return null;
+    const topbar = document.querySelector('.lyrics-page .lyric-topbar');
+    const controls = document.querySelector('.lyrics-page .lyric-controls');
+    const controlsVisible = Boolean(
+      controls && controls.classList.contains('is-visible')
+    );
+    const minY =
+      Math.max(
+        bodyRect.top,
+        topbar ? topbar.getBoundingClientRect().bottom : bodyRect.top
+      ) + 6;
+    const maxY =
+      Math.min(
+        bodyRect.bottom,
+        controlsVisible ? controls.getBoundingClientRect().top : bodyRect.bottom
+      ) - 6;
+    if (maxY <= minY) return null;
+    const player = document.querySelector('.amll-lyric-player');
+    const lineRects = player
+      ? Array.from(player.querySelectorAll('[class*="lyricLineWrapper"]'))
+          .map(wrapper => wrapper.getBoundingClientRect())
+          .filter(rect => rect.width > 0 && rect.height > 0)
+      : [];
+    const isBlocked = (x: number, y: number) => {
+      const target = document.elementFromPoint(x, y);
+      if (!target) return true;
+      if (
+        target.closest('.lyric-topbar, .lyric-controls, .context-menu, button')
+      ) {
+        return true;
+      }
+      const caret = document.caretRangeFromPoint(x, y);
+      if (
+        caret &&
+        caret.startContainer.nodeType === Node.TEXT_NODE &&
+        (caret.startContainer.textContent || '').trim()
+      ) {
+        const textParent = caret.startContainer.parentElement;
         if (
-          target.closest(
-            '.lyric-topbar, .lyric-controls, .context-menu, button'
-          )
+          textParent &&
+          (target === textParent || textParent.contains(target))
         ) {
           return true;
         }
-        const caret = document.caretRangeFromPoint(x, y);
-        if (
-          caret &&
-          caret.startContainer.nodeType === Node.TEXT_NODE &&
-          (caret.startContainer.textContent || '').trim()
-        ) {
-          const textParent = caret.startContainer.parentElement;
-          if (
-            textParent &&
-            (target === textParent || textParent.contains(target))
-          ) {
-            return true;
-          }
-        }
-        return false;
-      };
-      const xs = [
-        bodyRect.left + 8,
-        bodyRect.right - 8,
-        bodyRect.left + bodyRect.width / 2,
-      ];
-      for (let y = minY + 2; y <= maxY - 2; y += 4) {
-        const covered = lineRects.some(
-          rect => y >= rect.top - 2 && y <= rect.bottom + 2
-        );
-        if (covered) continue;
-        for (const x of xs) {
-          if (!isBlocked(x, y)) {
-            return { x: x - bodyRect.left, y: y - bodyRect.top };
-          }
+      }
+      return false;
+    };
+    const xs = [
+      bodyRect.left + 8,
+      bodyRect.right - 8,
+      bodyRect.left + bodyRect.width / 2,
+    ];
+    for (let y = minY + 2; y <= maxY - 2; y += 4) {
+      const covered = lineRects.some(
+        rect => y >= rect.top - 2 && y <= rect.bottom + 2
+      );
+      if (covered) continue;
+      for (const x of xs) {
+        if (!isBlocked(x, y)) {
+          return { x: x - bodyRect.left, y: y - bodyRect.top };
         }
       }
-      for (let y = minY + 2; y <= maxY - 2; y += 6) {
-        for (const x of xs) {
-          if (!isBlocked(x, y)) {
-            return { x: x - bodyRect.left, y: y - bodyRect.top };
-          }
+    }
+    for (let y = minY + 2; y <= maxY - 2; y += 6) {
+      for (const x of xs) {
+        if (!isBlocked(x, y)) {
+          return { x: x - bodyRect.left, y: y - bodyRect.top };
         }
       }
-      return null;
-    });
+    }
+    return null;
+  });
 }
 
 /** 点击歌词区域的空白处；切换面板的入场动画期间持续重试，直到找到空白点 */
@@ -237,17 +233,15 @@ async function waitForLyricControlsSettled(page: Page) {
   await expect
     .poll(
       () =>
-        page
-          .locator('.lyrics-page .lyric-controls')
-          .evaluate(element => {
-            const style = getComputedStyle(element);
-            if (Number.parseFloat(style.opacity) < 1) return false;
-            const matrix =
-              style.transform === 'none'
-                ? new DOMMatrixReadOnly()
-                : new DOMMatrixReadOnly(style.transform);
-            return Math.abs(matrix.m42) < 0.5;
-          }),
+        page.locator('.lyrics-page .lyric-controls').evaluate(element => {
+          const style = getComputedStyle(element);
+          if (Number.parseFloat(style.opacity) < 1) return false;
+          const matrix =
+            style.transform === 'none'
+              ? new DOMMatrixReadOnly()
+              : new DOMMatrixReadOnly(style.transform);
+          return Math.abs(matrix.m42) < 0.5;
+        }),
       { message: '控制栏滑入过渡应结束', timeout: 5_000 }
     )
     .toBe(true);
@@ -326,9 +320,7 @@ async function findLyricTextPoint(page: Page, wantActive: boolean) {
           if (!fullText) return;
           const upperText = fullText.toUpperCase();
           if (upperText.startsWith('OP') || upperText.startsWith('SP')) return;
-          if (
-            creditPrefixes.some(prefix => fullText.startsWith(prefix))
-          ) {
+          if (creditPrefixes.some(prefix => fullText.startsWith(prefix))) {
             return;
           }
         }
@@ -385,15 +377,11 @@ async function findLyricTextPoint(page: Page, wantActive: boolean) {
         const below = points.filter(point => point.y > activeCenter + 20);
         const pool = below.length > 0 ? below : points;
         pool.sort(
-          (a, b) =>
-            Math.abs(a.y - activeCenter) - Math.abs(b.y - activeCenter)
+          (a, b) => Math.abs(a.y - activeCenter) - Math.abs(b.y - activeCenter)
         );
         return pool[0];
       }
-      points.sort(
-        (a, b) =>
-          Math.abs(b.y - centerY) - Math.abs(a.y - centerY)
-      );
+      points.sort((a, b) => Math.abs(b.y - centerY) - Math.abs(a.y - centerY));
       return points[0];
     },
     { activeLine: wantActive }
@@ -453,79 +441,80 @@ async function clickLyricLineByText(
 ) {
   const wanted = text.replace(/\s+/g, '');
   for (let attempt = 0; attempt < 15; attempt += 1) {
-    const point = await page.evaluate(({ target, activeOnly }) => {
-      const normalize = (value: string | null) =>
-        (value || '').replace(/\s+/g, '');
-      const player = document.querySelector('.amll-lyric-player');
-      const body = document.querySelector('.lyrics-page .lyrics-body');
-      if (!player || !body) return null;
-      const bodyRect = body.getBoundingClientRect();
-      if (bodyRect.width === 0 || bodyRect.height === 0) return null;
-      const topbar = document.querySelector('.lyrics-page .lyric-topbar');
-      const controls = document.querySelector('.lyrics-page .lyric-controls');
-      const controlsVisible = Boolean(
-        controls && controls.classList.contains('is-visible')
-      );
-      const minX = bodyRect.left + 8;
-      const maxX = bodyRect.right - 8;
-      const minY =
-        Math.max(
-          bodyRect.top,
-          topbar ? topbar.getBoundingClientRect().bottom : bodyRect.top
-        ) + 8;
-      const maxY =
-        Math.min(
-          bodyRect.bottom,
-          controlsVisible
-            ? controls.getBoundingClientRect().top
-            : bodyRect.bottom
-        ) - 8;
-      const wrappers = Array.from(
-        player.querySelectorAll('[class*="lyricLineWrapper"]')
-      );
-      const wrapper = wrappers.find(element => {
-        const main = element.querySelector('[class*="lyricMainLine"]');
-        return Boolean(
-          main && normalize(main.textContent).includes(target)
+    const point = await page.evaluate(
+      ({ target, activeOnly }) => {
+        const normalize = (value: string | null) =>
+          (value || '').replace(/\s+/g, '');
+        const player = document.querySelector('.amll-lyric-player');
+        const body = document.querySelector('.lyrics-page .lyrics-body');
+        if (!player || !body) return null;
+        const bodyRect = body.getBoundingClientRect();
+        if (bodyRect.width === 0 || bodyRect.height === 0) return null;
+        const topbar = document.querySelector('.lyrics-page .lyric-topbar');
+        const controls = document.querySelector('.lyrics-page .lyric-controls');
+        const controlsVisible = Boolean(
+          controls && controls.classList.contains('is-visible')
         );
-      });
-      if (!wrapper) return null;
-      const main = wrapper.querySelector('[class*="lyricMainLine"]');
-      if (!main) return null;
-      // 需要时等第一次点击的那一行成为当前播放行后再点它的文字
-      if (activeOnly) {
-        const isActive = main.className
-          .split(/\s+/)
-          .some(name => name.indexOf('active') >= 0);
-        if (!isActive) return null;
-      }
-      const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
-      let node = walker.nextNode();
-      while (node) {
-        const value = (node.textContent || '').trim();
-        if (value.length >= 2) {
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          for (const rect of Array.from(range.getClientRects())) {
-            if (rect.width < 8 || rect.height < 8) continue;
-            const x = rect.left + rect.width / 2;
-            const y = rect.top + rect.height / 2;
-            if (x < minX || x > maxX || y < minY || y > maxY) continue;
-            const hit = document.elementFromPoint(x, y);
-            if (!hit || !main.contains(hit)) continue;
-            const caret = document.caretRangeFromPoint(x, y);
-            if (!caret || caret.startContainer.nodeType !== Node.TEXT_NODE) {
-              continue;
-            }
-            if (!(caret.startContainer.textContent || '').trim()) continue;
-            if (!main.contains(caret.startContainer)) continue;
-            return { x, y };
-          }
+        const minX = bodyRect.left + 8;
+        const maxX = bodyRect.right - 8;
+        const minY =
+          Math.max(
+            bodyRect.top,
+            topbar ? topbar.getBoundingClientRect().bottom : bodyRect.top
+          ) + 8;
+        const maxY =
+          Math.min(
+            bodyRect.bottom,
+            controlsVisible
+              ? controls.getBoundingClientRect().top
+              : bodyRect.bottom
+          ) - 8;
+        const wrappers = Array.from(
+          player.querySelectorAll('[class*="lyricLineWrapper"]')
+        );
+        const wrapper = wrappers.find(element => {
+          const main = element.querySelector('[class*="lyricMainLine"]');
+          return Boolean(main && normalize(main.textContent).includes(target));
+        });
+        if (!wrapper) return null;
+        const main = wrapper.querySelector('[class*="lyricMainLine"]');
+        if (!main) return null;
+        // 需要时等第一次点击的那一行成为当前播放行后再点它的文字
+        if (activeOnly) {
+          const isActive = main.className
+            .split(/\s+/)
+            .some(name => name.indexOf('active') >= 0);
+          if (!isActive) return null;
         }
-        node = walker.nextNode();
-      }
-      return null;
-    }, { target: wanted, activeOnly: requireActive });
+        const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node) {
+          const value = (node.textContent || '').trim();
+          if (value.length >= 2) {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            for (const rect of Array.from(range.getClientRects())) {
+              if (rect.width < 8 || rect.height < 8) continue;
+              const x = rect.left + rect.width / 2;
+              const y = rect.top + rect.height / 2;
+              if (x < minX || x > maxX || y < minY || y > maxY) continue;
+              const hit = document.elementFromPoint(x, y);
+              if (!hit || !main.contains(hit)) continue;
+              const caret = document.caretRangeFromPoint(x, y);
+              if (!caret || caret.startContainer.nodeType !== Node.TEXT_NODE) {
+                continue;
+              }
+              if (!(caret.startContainer.textContent || '').trim()) continue;
+              if (!main.contains(caret.startContainer)) continue;
+              return { x, y };
+            }
+          }
+          node = walker.nextNode();
+        }
+        return null;
+      },
+      { target: wanted, activeOnly: requireActive }
+    );
     if (point) {
       await page.mouse.click(point.x, point.y);
       return;
@@ -624,19 +613,13 @@ async function readIconHref(button: Locator) {
 }
 
 /** 在播放行里按可见图标找到循环或随机按钮 */
-async function findBottomControlButton(
-  page: Page,
-  kind: 'repeat' | 'shuffle'
-) {
-  const buttons = page.locator(
-    '.lyrics-page .lyric-controls-buttons button'
-  );
+async function findBottomControlButton(page: Page, kind: 'repeat' | 'shuffle') {
+  const buttons = page.locator('.lyrics-page .lyric-controls-buttons button');
   const index = await buttons.evaluateAll((elements, name) => {
     const iconOf = (element: Element) => {
       const icons = Array.from(element.querySelectorAll('svg'));
       const icon =
-        icons.find(svg => getComputedStyle(svg).display !== 'none') ||
-        icons[0];
+        icons.find(svg => getComputedStyle(svg).display !== 'none') || icons[0];
       const use = icon ? icon.querySelector('use') : null;
       if (!use) return '';
       return use.getAttribute('xlink:href') || use.getAttribute('href') || '';
@@ -684,6 +667,7 @@ async function startHeroSampler(page: Page, targetSelector: string) {
           visibility: style.visibility,
           opacity: style.opacity,
           display: style.display,
+          borderRadius: Number.parseFloat(style.borderTopLeftRadius),
           rect: readRect(element),
         };
       };
@@ -725,6 +709,9 @@ async function startHeroSampler(page: Page, targetSelector: string) {
           scale: motion ? motion.scale : null,
           tx: motion ? motion.tx : null,
           ty: motion ? motion.ty : null,
+          borderRadius: hero
+            ? Number.parseFloat(getComputedStyle(hero).borderTopLeftRadius)
+            : null,
           target: readTarget(),
         });
         requestAnimationFrame(tick);
@@ -825,6 +812,18 @@ function assertHeroTimeline(
 
   const translateTolerance = 0.75;
   const scaleTolerance = 0.01;
+  const last = motion[motion.length - 1];
+  expect(typeof last.borderRadius, 'Hero 最后一帧应能读取动画层圆角').toBe(
+    'number'
+  );
+  expect(
+    Math.abs(last.borderRadius! * last.scale! - targetSample!.borderRadius),
+    `Hero 最后一帧的视觉圆角应与目标元素圆角一致（动画层 ${
+      last.borderRadius
+    } × ${last.scale}，目标 ${targetSample!.borderRadius}）`
+  ).toBeLessThanOrEqual(0.75);
+  const xDirection = Math.sign(last.tx! - first.tx!);
+  const yDirection = Math.sign(last.ty! - first.ty!);
   let maxStep = 0;
   for (let index = 1; index < motion.length; index += 1) {
     const prev = motion[index - 1];
@@ -834,27 +833,23 @@ function assertHeroTimeline(
         curr.scale!,
         'Hero scale 应单调不增（无回弹）'
       ).toBeLessThanOrEqual(prev.scale! + scaleTolerance);
-      expect(
-        curr.tx!,
-        'Hero 横向 translate 应单调递减'
-      ).toBeLessThanOrEqual(prev.tx! + translateTolerance);
-      expect(
-        curr.ty!,
-        'Hero 纵向 translate 应单调递减'
-      ).toBeLessThanOrEqual(prev.ty! + translateTolerance);
     } else {
       expect(
         curr.scale!,
         'Hero scale 应单调不减（无回弹）'
       ).toBeGreaterThanOrEqual(prev.scale! - scaleTolerance);
+    }
+    if (xDirection !== 0) {
       expect(
-        curr.tx!,
-        'Hero 横向 translate 应单调递增'
-      ).toBeGreaterThanOrEqual(prev.tx! - translateTolerance);
+        (curr.tx! - prev.tx!) * xDirection,
+        'Hero 横向 translate 应沿实际位移方向单调推进'
+      ).toBeGreaterThanOrEqual(-translateTolerance);
+    }
+    if (yDirection !== 0) {
       expect(
-        curr.ty!,
-        'Hero 纵向 translate 应单调递增'
-      ).toBeGreaterThanOrEqual(prev.ty! - translateTolerance);
+        (curr.ty! - prev.ty!) * yDirection,
+        'Hero 纵向 translate 应沿实际位移方向单调推进'
+      ).toBeGreaterThanOrEqual(-translateTolerance);
     }
     const step = Math.hypot(
       curr.heroRect!.cx - prev.heroRect!.cx,
@@ -862,22 +857,17 @@ function assertHeroTimeline(
     );
     maxStep = Math.max(maxStep, step);
   }
-  expect(
-    maxStep,
-    '相邻帧位移不应超过总距离的 35%'
-  ).toBeLessThanOrEqual(total * 0.35 + 1);
+  expect(maxStep, '相邻帧位移不应超过总距离的 35%').toBeLessThanOrEqual(
+    total * 0.35 + 1
+  );
 
   const afterIndex = lastHero + 1;
-  expect(
-    afterIndex,
-    'Hero 消失后应有下一帧采样'
-  ).toBeLessThan(samples.length);
+  expect(afterIndex, 'Hero 消失后应有下一帧采样').toBeLessThan(samples.length);
   const after = samples[afterIndex].target;
   expect(after, 'Hero 消失后下一帧应能读取目标元素').not.toBeNull();
-  expect(
-    after!.display,
-    'Hero 消失后目标元素不应是 display:none'
-  ).not.toBe('none');
+  expect(after!.display, 'Hero 消失后目标元素不应是 display:none').not.toBe(
+    'none'
+  );
   expect(
     after!.visibility,
     'Hero 消失后目标元素 visibility 不应是 hidden'
@@ -951,104 +941,164 @@ test.describe('歌词页新增交互', () => {
     await expect(controls).not.toHaveClass(/is-visible/);
   });
 
-  test('封面面板播放按钮位于媒体控制行几何中心', async ({ page }) => {
+  test('封面面板媒体控制为两行三列且播放按钮居中', async ({ page }) => {
     await enterLyricsPage(page);
 
     const mediaControls = page.locator(
-      '.lyrics-page .left-side .media-controls'
+      '.lyrics-page.is-stacked .left-side .media-controls'
     );
     await expect(mediaControls).toBeVisible();
-    await expect
-      .poll(() => mediaControls.evaluate(element => element.children.length), {
-        message: '.media-controls 应改为三列结构',
-        timeout: 15_000,
-      })
-      .toBe(3);
+    await expect(mediaControls.locator('.media-queue-button')).toBeVisible();
 
-    const measurement = await page.evaluate(() => {
-      const row = document.querySelector(
-        '.lyrics-page .left-side .media-controls'
-      );
-      if (!row) throw new Error('找不到封面面板的 .media-controls');
-      const switchButtons = Array.from(
-        row.querySelectorAll('.lyric-switch-icon')
-      )
-        .map(icon => icon.parentElement)
-        .filter((element): element is HTMLElement => Boolean(element));
-      const previousDisplay = switchButtons.map(
-        button => button.style.display
-      );
-      switchButtons.forEach(button => {
-        button.style.display = 'flex';
-      });
-      const read = (element: Element) => {
+    const measurement = await mediaControls.evaluate(row => {
+      const buttons = Array.from(row.querySelectorAll('button'));
+      const iconOf = (element: Element) => {
+        const icons = Array.from(element.querySelectorAll('svg'));
+        const icon =
+          icons.find(svg => getComputedStyle(svg).display !== 'none') ||
+          icons[0];
+        const use = icon ? icon.querySelector('use') : null;
+        return use
+          ? use.getAttribute('xlink:href') || use.getAttribute('href') || ''
+          : '';
+      };
+      const findIconButton = (name: string) =>
+        buttons.find(button => iconOf(button).indexOf(name) >= 0) || null;
+      const targets = {
+        previous: findIconButton('previous'),
+        play: row.querySelector('#play'),
+        next: findIconButton('next'),
+        repeat: findIconButton('repeat'),
+        queue: row.querySelector('.media-queue-button'),
+        shuffle: findIconButton('shuffle'),
+      };
+      const missing = Object.entries(targets)
+        .filter(([, element]) => !element)
+        .map(([name]) => name);
+      if (missing.length > 0) {
+        throw new Error('.media-controls 缺少按钮：' + missing.join(', '));
+      }
+      const read = (element: Element | null) => {
+        if (!element) throw new Error('无法读取不存在的按钮');
         const rect = element.getBoundingClientRect();
         return {
           left: rect.left,
           right: rect.right,
-          top: rect.top,
-          bottom: rect.bottom,
           width: rect.width,
           height: rect.height,
           cx: rect.left + rect.width / 2,
           cy: rect.top + rect.height / 2,
         };
       };
-      const children = Array.from(row.children);
-      const play = row.querySelector('#play');
-      if (!play) throw new Error('.media-controls 缺少 #play');
-      const middle = children.find(child => child.contains(play));
-      if (!middle) {
-        throw new Error('.media-controls 缺少包含 #play 的中列');
-      }
-      const others = children
-        .filter(child => child !== middle)
-        .map(read)
-        .sort((a, b) => a.left - b.left);
-      const forcedDisplay = switchButtons.map(
-        button => getComputedStyle(button).display
-      );
-      const result = {
-        childCount: children.length,
-        switchCount: switchButtons.length,
-        switchTags: switchButtons.map(button => button.tagName),
-        forcedDisplay,
+      const style = getComputedStyle(row);
+      return {
+        display: style.display,
+        columns: style.gridTemplateColumns.split(/\s+/).filter(Boolean).length,
+        rows: style.gridTemplateRows.split(/\s+/).filter(Boolean).length,
         row: read(row),
-        middle: read(middle),
-        play: read(play),
-        leftColumn: others[0] || null,
-        rightColumn: others[1] || null,
-        viewportWidth: window.innerWidth,
+        firstRow: [
+          read(targets.previous),
+          read(targets.play),
+          read(targets.next),
+        ],
+        secondRow: [
+          read(targets.repeat),
+          read(targets.queue),
+          read(targets.shuffle),
+        ],
       };
-      switchButtons.forEach((button, index) => {
-        button.style.display = previousDisplay[index];
-      });
-      return result;
     });
 
-    expect(measurement.childCount, '.media-controls 应有三列').toBe(3);
+    expect(measurement.display, 'stacked 的媒体控制应使用网格').toBe('grid');
+    expect(measurement.columns, '媒体控制应有三列').toBe(3);
+    expect(measurement.rows, '媒体控制应有两行').toBe(2);
+
+    const [firstRow, secondRow] = [measurement.firstRow, measurement.secondRow];
+    for (const [rowIndex, row] of [firstRow, secondRow].entries()) {
+      expect(
+        row[0].cx,
+        '第 ' + (rowIndex + 1) + ' 行应按左、中、右排列'
+      ).toBeLessThan(row[1].cx);
+      expect(row[1].cx).toBeLessThan(row[2].cx);
+      expect(
+        Math.abs(row[0].cy - row[1].cy),
+        '第 ' + (rowIndex + 1) + ' 行左中按钮应垂直居中'
+      ).toBeLessThanOrEqual(1);
+      expect(Math.abs(row[1].cy - row[2].cy)).toBeLessThanOrEqual(1);
+    }
+    for (let column = 0; column < 3; column += 1) {
+      expect(
+        Math.abs(firstRow[column].cx - secondRow[column].cx),
+        '两行第 ' + (column + 1) + ' 列的水平中心应对齐'
+      ).toBeLessThanOrEqual(1);
+    }
+
+    const [previous, play, next] = firstRow;
     expect(
-      measurement.switchCount,
-      '应存在译/音切换按钮（.lyric-switch-icon 的父 button）'
-    ).toBe(2);
-    expect(measurement.switchTags).toEqual(['BUTTON', 'BUTTON']);
-    expect(measurement.forcedDisplay).toEqual(['flex', 'flex']);
-    expect(
-      Math.abs(measurement.play.cx - measurement.row.cx),
-      '播放按钮中心与 .media-controls 中心偏差应不超过 1px'
+      Math.abs(play.cx - measurement.row.cx),
+      '#play 中心与整个媒体控制区中心偏差应不超过 1px'
     ).toBeLessThanOrEqual(1);
-    expect(measurement.leftColumn, '应存在左列按钮组').not.toBeNull();
-    expect(measurement.rightColumn, '应存在右列按钮组').not.toBeNull();
-    expect(
-      measurement.leftColumn!.right,
-      '左列按钮组不应与中列重叠'
-    ).toBeLessThanOrEqual(measurement.middle.left + 0.5);
-    expect(
-      measurement.rightColumn!.left,
-      '右列按钮组不应与中列重叠'
-    ).toBeGreaterThanOrEqual(measurement.middle.right - 0.5);
-    expect(measurement.leftColumn!.width).toBeGreaterThan(0);
-    expect(measurement.rightColumn!.width).toBeGreaterThan(0);
+    expect(previous.right, '上一曲应向播放按钮左侧展开').toBeLessThan(
+      play.left
+    );
+    expect(next.left, '下一曲应向播放按钮右侧展开').toBeGreaterThan(play.right);
+    expect(previous.width, '上一曲按钮应大于原来的 48px').toBeGreaterThan(48);
+    expect(previous.height).toBeGreaterThan(48);
+    expect(next.width, '下一曲按钮应大于原来的 48px').toBeGreaterThan(48);
+    expect(next.height).toBeGreaterThan(48);
+  });
+
+  test('封面面板队列按钮使用列表图标并进入播放列表页', async ({ page }) => {
+    await enterLyricsPage(page);
+
+    const queue = page.locator(
+      '.lyrics-page.is-stacked .left-side .media-queue-button'
+    );
+    await expect(queue).toBeVisible();
+    await expect
+      .poll(() => readIconHref(queue), {
+        message: '队列按钮应使用 list 图标',
+      })
+      .toContain('list');
+
+    await queue.click();
+
+    await expect(page).toHaveURL(/\/next$/);
+    await expect(page.locator('.lyrics-page')).toBeHidden({ timeout: 10_000 });
+    await expect(page.locator('.next-tracks')).toBeVisible();
+    await expect(
+      page.locator('.next-tracks .track-list .track').first()
+    ).toBeVisible();
+  });
+
+  test('桌面分栏保留三组媒体控制并隐藏队列入口', async ({ page }) => {
+    await enterLyricsPage(page);
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(page.locator('html')).toHaveAttribute('data-lyrics', 'split');
+    await expect(page.locator('.lyrics-page')).not.toHaveClass(/is-stacked/);
+    await waitForTwoFrames(page);
+
+    const mediaControls = page.locator(
+      '.lyrics-page:not(.is-stacked) .left-side .media-controls'
+    );
+    await expect(mediaControls).toBeVisible();
+    const structure = await mediaControls.evaluate(row => {
+      const queue = row.querySelector('.media-queue-button');
+      if (!queue) throw new Error('桌面媒体控制缺少队列按钮节点');
+      return {
+        children: Array.from(row.children).map(element => element.className),
+        queueParent: queue.parentElement ? queue.parentElement.className : '',
+        queueDisplay: getComputedStyle(queue).display,
+      };
+    });
+
+    expect(structure.children).toEqual([
+      'media-side-left',
+      'middle',
+      'media-side-right',
+    ]);
+    expect(structure.queueParent).toBe('middle');
+    expect(structure.queueDisplay).toBe('none');
   });
 
   test('歌词态控制栏的循环与随机按钮交互', async ({ page }) => {
@@ -1067,9 +1117,10 @@ test.describe('歌词页新增交互', () => {
     ).toHaveCount(0);
     const visibleButtonCount = await page
       .locator('.lyrics-page .lyric-controls-buttons button')
-      .evaluateAll(buttons =>
-        buttons.filter(button => button.getBoundingClientRect().width > 0)
-          .length
+      .evaluateAll(
+        buttons =>
+          buttons.filter(button => button.getBoundingClientRect().width > 0)
+            .length
       );
     expect(visibleButtonCount, '普通播放时播放行应有 5 个按钮').toBe(5);
 
@@ -1150,23 +1201,26 @@ test.describe('歌词页新增交互', () => {
     await expect(
       page.locator('.lyrics-page .lyric-topbar-cover')
     ).toBeVisible();
-    await expect(
-      page.locator('.lyrics-page .lyric-topbar-cover')
-    ).toHaveCSS('opacity', '1');
+    await expect(page.locator('.lyrics-page .lyric-topbar-cover')).toHaveCSS(
+      'opacity',
+      '1'
+    );
     await expect(page.locator('.lyrics-hero')).toHaveCount(0);
   });
 
-  test('歌词缩略图切回封面时 Hero 首帧出现且连续无回弹', async ({
-    page,
-  }) => {
+  test('歌词缩略图切回封面时 Hero 首帧出现且连续无回弹', async ({ page }) => {
     await enterLyricsPage(page);
     await switchToLyricPane(page);
     await waitForHeroIdle(page);
-    await expect(
-      page.locator('.lyrics-page .lyric-topbar-cover')
-    ).toHaveCSS('opacity', '1');
+    await expect(page.locator('.lyrics-page .lyric-topbar-cover')).toHaveCSS(
+      'opacity',
+      '1'
+    );
 
-    await startHeroSampler(page, '.lyrics-page .left-side .cover');
+    await startHeroSampler(
+      page,
+      '.lyrics-page .left-side .cover .cover-container'
+    );
     await page.locator('.lyrics-page .lyric-topbar-cover').click();
     await page.waitForTimeout(750);
     const timeline = await stopHeroSampler(page);
@@ -1174,9 +1228,10 @@ test.describe('歌词页新增交互', () => {
     assertHeroTimeline(timeline, 'grow');
     await expectPane(page, 'cover');
     await expect(page.locator('.lyrics-page .left-side')).toBeVisible();
-    await expect(
-      page.locator('.lyrics-page .left-side .cover')
-    ).toHaveCSS('opacity', '1');
+    await expect(page.locator('.lyrics-page .left-side .cover')).toHaveCSS(
+      'opacity',
+      '1'
+    );
     await expect(page.locator('.lyrics-hero')).toHaveCount(0);
   });
 });
