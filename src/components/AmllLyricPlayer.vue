@@ -6,20 +6,6 @@
 import { LyricPlayer } from '@applemusic-like-lyrics/core';
 import '@applemusic-like-lyrics/core/style.css';
 
-/** 播放器写在根元素上的播放进度变量，逐字擦除动画由它驱动 */
-const PLAYER_TIME_PROPERTY = '--amll-player-time';
-
-/**
- * 播放进度变量每推进多少帧写一次。
- *
- * Chromium 91 不支持无前缀 mask-image，AMLL 因此退回计算遮罩动画，
- * 把词元素的 mask-position 写成依赖这个变量的 calc 表达式，再每帧往根元素写变量。
- * 它没有注册为自定义属性，值一变整棵歌词子树都要重新计算样式，
- * 实测逐字歌词 8 秒里样式重算耗时 1.19 秒、任务耗时 2.84 秒；
- * 隔一帧写一次同样能看出擦除在推进，开销却降回普通歌词的水平。
- */
-const PLAYER_TIME_WRITE_INTERVAL = 2;
-
 /**
  * 鼠标移出歌词区域后多久自动翻回当前歌词行，单位为毫秒。
  *
@@ -89,25 +75,11 @@ const RETURN_SCROLL_DURATION_PER_PX = 0.16;
  */
 const PASSIVE_LISTENER_OPTIONS = { passive: true };
 
-/**
- * 判断歌词行里有没有词级时间信息。
- *
- * 普通歌词每行只解析出一个音节，音节时间与整行时间完全一致；
- * 只要某个音节的时间与所在行不一致，或者一行里拆出多个音节，
- * 擦除动画就需要播放进度变量逐帧驱动。
- *
- * @param {Array} lines AMLL 歌词行数组
- * @returns {boolean} 是否存在词级时间信息
- */
-function hasWordLevelLines(lines) {
-  for (const line of lines) {
-    const words = line?.words;
-    if (!words?.length) continue;
-    if (words.length > 1) return true;
-    if (words[0].startTime !== line.startTime) return true;
-    if (words[0].endTime !== line.endTime) return true;
-  }
-  return false;
+const SCROLL_EVENTS = ['wheel', 'touchstart', 'touchmove'];
+const ENTRY_HOLD_FRAMES = 3;
+
+function moving(spring) {
+  return spring && !spring.arrived();
 }
 
 /**
@@ -201,136 +173,92 @@ export default {
     },
   },
   watch: {
-    lines(lines) {
-      // 新一批歌词行会重新定位，上一批歌词的手动滚动状态不再有意义
+    lines() {
       this.cleanupManualScroll();
-      // 是否逐字只跟这批歌词行有关，在这里算一次缓存下来，逐帧不再查询词元素
-      this.lineRevision += 1;
-      this.wordLevel = hasWordLevelLines(lines);
-      this.lastPushedTime = -1;
-      this.lastFrameTime = -1;
-      // 让换歌后紧跟着的这一次 update 立刻写入变量，免得它还停在上一批歌词的进度上
-      this.playerTimePending = PLAYER_TIME_WRITE_INTERVAL - 1;
-      if (!this.player) return;
-      this.player.setLyricLines(lines, this.getCurrentTime());
-      // 换歌时所有歌词行都是新建的，入位同样不能带过渡
-      this.holdLineTransitions(this.player, true);
-      this.player.update(0);
-      // 没有歌词行时逐帧循环没有任何可以推进的内容
-      if (!lines.length) {
-        this.stopFrameLoop();
-        return;
-      }
-      if (!this.disabled) this.startFrameLoop();
+      this.needsLines = true;
+      if (!this.lines.length) this.stopFrameLoop();
+      if (!this.disabled && this.player) this.rebuildLayout();
     },
-    playing(playing) {
-      if (!this.player) return;
-      this.lastFrameTime = -1;
-      if (playing) this.player.resume();
-      else this.player.pause();
+    playing() {
+      if (!this.disabled) this.syncPlayback();
     },
     fps() {
       this.lastFrameTime = -1;
     },
-    alignAnchor() {
-      this.rebuildLayout();
+    alignAnchor(value) {
+      this.player?.setAlignAnchor(value);
+      this.updateAlignment();
     },
-    alignPosition() {
-      this.rebuildLayout();
+    alignPosition(value) {
+      this.player?.setAlignPosition(value);
+      this.updateAlignment();
     },
-    enableSpring(enable) {
-      this.player?.setEnableSpring(enable);
+    enableSpring(value) {
+      this.setOption('setEnableSpring', value);
     },
-    enableBlur(enable) {
-      this.player?.setEnableBlur(enable);
+    enableBlur(value) {
+      this.setOption('setEnableBlur', value);
     },
-    enableScale(enable) {
-      this.player?.setEnableScale(enable);
+    enableScale(value) {
+      this.setOption('setEnableScale', value);
     },
-    hidePassedLines(hide) {
-      this.player?.setHidePassedLines(hide);
+    hidePassedLines(value) {
+      this.setOption('setHidePassedLines', value);
     },
-    wordFadeWidth(width) {
-      this.player?.setWordFadeWidth(width);
+    wordFadeWidth(value) {
+      this.setOption('setWordFadeWidth', value);
     },
     fontSize() {
-      // 用户 watcher 的调度序号小于渲染 watcher，直接执行时宿主上的
-      // --amll-lp-font-size 还是旧值，要等样式落到 DOM 之后再量字号；
-      // 字号变了换行与行高都需要重算，因此这里仍然重建视图。
+      // 新字号写入宿主后才能重新测量行宽、行高与遮罩。
+      this.needsRebuild = true;
       this.$nextTick(() => {
-        if (!this.player) return;
-        this.player.onResize();
-        this.rebuildLayout();
+        if (!this.disabled && this.player && this.needsRebuild) {
+          this.player.onResize();
+          this.rebuildLayout();
+        }
       });
+    },
+    pageClosed(closed) {
+      // 先最小化再关闭时，disabled 可能一直为 true。
+      if (closed) this.needsRebuild = true;
     },
     disabled(disabled) {
       if (disabled) {
-        // 宿主已经不可见，此时触发排版计算只会照着 0 高度去排，
-        // 因此这里只把定时器、手动滚动状态与归位补间清掉，不触发排版计算
         this.cleanupManualScroll();
-        // 整页关闭会把宿主置成 display:none，AMLL 会把歌词行高度写成 0 并取消观察，
-        // 这种情况下重新启用必须整体重建，否则这些行不会再回到 DOM。
-        if (this.pageClosed) this.needsRebuildOnEnable = true;
+        if (this.pageClosed) this.needsRebuild = true;
         this.stopFrameLoop();
-        return;
+      } else if (this.player) {
+        this.enablePlayer();
       }
-      if (this.needsRebuildOnEnable) {
-        this.needsRebuildOnEnable = false;
-        this.rebuildLayout();
-      } else {
-        // 实例与歌词元素都还在，位置由 AMLL 的 ResizeObserver → calcLayout(Resize)
-        // 与正常播放路径收敛；整体重建会把弹簧、滚动偏移与实测行高清零，
-        // 恢复时看起来像重载。
-        this.player?.onResize();
-        this.lastFrameTime = -1;
-        this.playerTimePending = PLAYER_TIME_WRITE_INTERVAL - 1;
-      }
-      this.startFrameLoop();
     },
   },
   created() {
-    // 以下字段逐帧读写，不能放进 data：
-    // Vue 2 会把 data 里的对象整棵遍历并建立 Observer，类实例会被判定为可观察对象，
-    // 它自身的可枚举属性连同嵌套数组的元素都会变成访问器属性，
-    // 于是逐帧写入多走一层响应式 setter，播放器实例内部也会被一并接管
+    // 高频状态和 AMLL 实例放在 Vue 2 响应式数据之外。
     this.player = null;
     this.frameId = 0;
     this.lastFrameTime = -1;
-    // 入位保护还需要持续的帧数，含义见 holdLineTransitions
-    this.holdFrames = 0;
-    // 已经被写过内联过渡的容器元素，值为写上去的过渡列表，含义见 holdLineTransitions
-    this.heldElements = new Map();
-    // 当前这批歌词行是否带词级时间信息，决定播放进度变量要不要写
-    this.wordLevel = false;
-    // 距离下一次写入播放进度变量还差几次
-    this.playerTimePending = 0;
-    // 上一次交给播放器的进度，暂停时用它判断进度有没有被拖动
+    this.nextFrameTime = 0;
+    this.frameNumber = 0;
     this.lastPushedTime = -1;
-    // 歌词行的批次编号，含义见 syncPausedInterlude
-    this.lineRevision = 0;
-    // 上一次同步过的暂停间奏组合，含义见 syncPausedInterlude
+    this.seekRequested = false;
     this.pausedInterludeKey = '';
-    // 被接管的 style 对象与它原本的 setProperty，含义见 installPlayerTimeWrite
-    this.playerTimeStyle = null;
-    this.playerSetProperty = null;
-    // 本次停用是否由整页关闭造成，决定重新启用时要不要整体重建，含义见 disabled watcher
-    this.needsRebuildOnEnable = false;
-    // 用户是否手动滚动过歌词且尚未恢复自动对齐，含义见 handleScrollInput
+    this.needsLines = true;
+    this.needsRebuild = false;
+    this.pendingOptions = new Map();
+    this.mountedGroups = new Set();
+    this.heldElements = new Map();
+    this.directMotion = false;
+    this.transitionWrite = null;
     this.manualScrolled = false;
-    // 鼠标离开歌词区域后等待自动回归的定时器
     this.mouseLeaveResumeTimer = 0;
-    // 最后一次滚动输入之后等待自动回归的定时器
     this.scrollIdleResumeTimer = 0;
-    // 正在进行的归位补间，由帧循环逐帧推进，null 表示当前没有归位
     this.returnScroll = null;
   },
   mounted() {
     const player = new LyricPlayer();
     this.player = player;
-    this.wordLevel = hasWordLevelLines(this.lines);
-    this.$refs.host.appendChild(player.getElement());
-    this.installPlayerTimeWrite(player);
-
+    const host = this.$refs.host;
+    host.appendChild(player.getElement());
     player.setAlignAnchor(this.alignAnchor);
     player.setAlignPosition(this.alignPosition);
     player.setEnableSpring(this.enableSpring);
@@ -341,279 +269,314 @@ export default {
 
     player.addEventListener('line-click', this.handleLineClick);
     player.addEventListener('line-contextmenu', this.handleLineContextMenu);
+    player.onLayoutInvalidated = this.startFrameLoop;
+    player.onGroupMounted = this.onGroupMounted;
+    player.onGroupUnmounted = this.onGroupUnmounted;
+    if (!player.supportsFrameInvalidation) this.observeLegacyPlayer(player);
 
-    // 滚动输入与指针进出都发生在根元素上。滚动监听必须是 passive，
-    // AMLL 自己也要在歌词层上听这些事件，非 passive 会让浏览器把合成线程的滚动改成主线程滚动
-    const host = this.$refs.host;
-    host.addEventListener(
-      'wheel',
-      this.handleScrollInput,
-      PASSIVE_LISTENER_OPTIONS
-    );
-    host.addEventListener(
-      'touchstart',
-      this.handleScrollInput,
-      PASSIVE_LISTENER_OPTIONS
-    );
-    host.addEventListener(
-      'touchmove',
-      this.handleScrollInput,
-      PASSIVE_LISTENER_OPTIONS
-    );
+    for (const event of SCROLL_EVENTS) {
+      host.addEventListener(
+        event,
+        this.handleScrollInput,
+        PASSIVE_LISTENER_OPTIONS
+      );
+    }
     host.addEventListener('mouseenter', this.handleHostMouseEnter);
     host.addEventListener('mouseleave', this.handleHostMouseLeave);
-
-    player.setLyricLines(this.lines, this.getCurrentTime());
-    this.holdLineTransitions(player, true);
-    if (this.playing) player.resume();
-    else player.pause();
-
-    if (!this.disabled) this.startFrameLoop();
+    window.addEventListener('ypm-lyric-seek', this.requestSeek);
+    window.addEventListener('resize', this.startFrameLoop);
+    if (!this.disabled) this.enablePlayer();
   },
   beforeDestroy() {
     const host = this.$refs.host;
-    host.removeEventListener('wheel', this.handleScrollInput);
-    host.removeEventListener('touchstart', this.handleScrollInput);
-    host.removeEventListener('touchmove', this.handleScrollInput);
+    for (const event of SCROLL_EVENTS)
+      host.removeEventListener(event, this.handleScrollInput);
     host.removeEventListener('mouseenter', this.handleHostMouseEnter);
     host.removeEventListener('mouseleave', this.handleHostMouseLeave);
+    window.removeEventListener('ypm-lyric-seek', this.requestSeek);
+    window.removeEventListener('resize', this.startFrameLoop);
+    this.legacyResize?.disconnect();
+    this.legacyMounts?.disconnect();
     this.cleanupManualScroll();
     this.stopFrameLoop();
-    this.restorePlayerTimeWrite();
-    this.player?.dispose();
+    const player = this.player;
     this.player = null;
-    // 歌词行元素已随播放器一起销毁，集合不能再留着这些引用
+    if (player) {
+      player.onLayoutInvalidated = null;
+      player.onGroupMounted = null;
+      player.onGroupUnmounted = null;
+      player.dispose();
+    }
+    this.mountedGroups.clear();
     this.heldElements.clear();
+    this.transitionWrite = null;
   },
   methods: {
-    /** 取得当前的播放进度，单位为毫秒 */
     getCurrentTime() {
       return Math.max(0, Math.round(Number(this.timeSource()) || 0));
     },
-    /** 重新构建歌词视图，对齐方式一类的排版选项变更后需要调用 */
+    // 未应用项目补丁的 AMLL 没有挂载和排版通知，沿用它自己的全局时间变量。
+    // 这里只观察播放器直属子节点与尺寸，正常播放期间无需逐帧查询 DOM。
+    observeLegacyPlayer(player) {
+      const root = player.getElement();
+      this.legacyResize = new ResizeObserver(this.startFrameLoop);
+      this.legacyResize.observe(root);
+      this.legacyMounts = new MutationObserver(records => {
+        for (const record of records) {
+          for (const el of record.removedNodes) {
+            if (this.mountedGroups.has(el)) this.onGroupUnmounted(el);
+          }
+          for (const el of record.addedNodes) {
+            if (
+              el.parentElement === root &&
+              player.lyricGroupElementMap?.has(el)
+            ) {
+              this.onGroupMounted(el);
+            }
+          }
+        }
+      });
+      this.legacyMounts.observe(root, { childList: true });
+    },
+    setOption(method, value) {
+      if (this.disabled) {
+        this.pendingOptions.set(method, value);
+        return;
+      }
+      this.player?.[method](value);
+      this.startFrameLoop();
+    },
+    updateAlignment() {
+      if (!this.player || this.disabled) return;
+      this.player.calcLayout('config-change');
+      this.startFrameLoop();
+    },
+    enablePlayer() {
+      const player = this.player;
+      for (const [method, value] of this.pendingOptions) player[method](value);
+      this.pendingOptions.clear();
+      player.onResize();
+      if (this.needsLines || this.needsRebuild) this.rebuildLayout();
+      else player.calcLayout('resize');
+      this.syncPlayback();
+    },
+    syncPlayback() {
+      const player = this.player;
+      if (!player) return;
+      this.lastFrameTime = -1;
+      this.lastPushedTime = -1;
+      this.pausedInterludeKey = '';
+      if (this.playing) player.resume();
+      else player.pause();
+      this.startFrameLoop();
+    },
     rebuildLayout() {
-      if (!this.player) return;
-      this.player.rebuildLyricView(this.getCurrentTime());
-      // 重建会重新定位全部歌词行，让紧随其后的 update 立刻写入播放进度变量
-      this.playerTimePending = PLAYER_TIME_WRITE_INTERVAL - 1;
-      // 重建会把所有歌词行重新放回页面，入位同样不能带过渡
-      this.holdLineTransitions(this.player, true);
-      this.player.update(0);
+      const player = this.player;
+      this.cleanupManualScroll();
+      for (const el of this.mountedGroups) this.legacyResize?.unobserve(el);
+      this.mountedGroups.clear();
+      for (const [element, held] of this.heldElements)
+        element.style.transition = held.previous;
+      this.heldElements.clear();
+      this.transitionWrite = null;
+      this.directMotion = false;
+      this.pausedInterludeKey = '';
+      this.lastFrameTime = -1;
+      this.lastPushedTime = -1;
+      this.needsRebuild = false;
+      // setLyricLines 与 rebuildLyricView 均已在内部执行 update(0)。
+      const time = this.getCurrentTime();
+      if (this.needsLines) player.setLyricLines(this.lines, time);
+      else player.rebuildLyricView(time);
+      this.needsLines = false;
+      if (!this.lines.length) return;
+      this.holdTransition(
+        player.interludeDots.getElement(),
+        DIRECT_MOTION_DOTS_TRANSITION,
+        ENTRY_HOLD_FRAMES
+      );
+      this.startFrameLoop();
+    },
+    requestSeek() {
+      // 外部进度条和媒体快捷键也会跳转，结束尚未完成的归位，避免覆盖新位置。
+      this.cleanupManualScroll();
+      this.seekRequested = true;
+      this.startFrameLoop();
     },
     startFrameLoop() {
-      if (this.frameId || !this.player) return;
-      // 停用或没有歌词行时循环推不动任何东西
-      if (this.disabled || this.lines.length === 0) return;
+      if (this.frameId || !this.player || this.disabled || !this.lines.length)
+        return;
       this.lastFrameTime = -1;
       this.frameId = requestAnimationFrame(this.handleFrame);
     },
     stopFrameLoop() {
-      cancelAnimationFrame(this.frameId);
+      if (this.frameId) cancelAnimationFrame(this.frameId);
       this.frameId = 0;
+    },
+    // arrived() 同时检查速度、加速度和延迟执行的目标，不能用固定时长截断切行动画。
+    hasPendingMotion(player) {
+      if (!this.enableSpring) return false;
+      const dots = player.interludeDots;
+      if (dots.phase !== 'idle' && moving(dots.posY)) return true;
+      if (moving(player.bottomLine?.lineTransforms.posY)) return true;
+      for (const group of player.currentLyricGroups) {
+        if (
+          moving(group.posY) ||
+          moving(group.bgSlideY) ||
+          moving(group.mainLine?.lineTransforms.scale) ||
+          moving(group.bgLine?.lineTransforms.scale)
+        )
+          return true;
+      }
+      return false;
     },
     handleFrame(frameTime) {
       const player = this.player;
-      if (!player) return;
-      if (this.disabled || this.lines.length === 0) {
+      if (!player || this.disabled || !this.lines.length) {
         this.stopFrameLoop();
         return;
       }
-      const delta =
-        this.lastFrameTime === -1 ? 0 : frameTime - this.lastFrameTime;
-      const time = this.getCurrentTime();
-      // 滚动交互进行中（惯性滑动阶段也算）与归位补间进行中，位置由 JS 逐帧给出，
-      // 这两段时间必须按屏幕刷新率更新：暂停时那套 15 FPS 会把每一步位置都留在画面上，
-      // 滚动看着一格一格跳
-      const directMotion =
-        Boolean(player.scrollEngine?.isInteracting) ||
-        this.returnScroll !== null;
-      // 高刷新率屏幕也按目标帧率更新；暂停时其余场合保留 15 FPS 响应拖动与滚动。
-      const interval = 1000 / (this.playing ? Math.max(1, this.fps) : 15);
-      const pausedSeek = !this.playing && time !== this.lastPushedTime;
+      const directMotion = Boolean(
+        player.scrollEngine?.isInteracting || this.returnScroll
+      );
+      const interval = 1000 / Math.max(1, this.fps);
+      const first = this.lastFrameTime === -1;
+      const seek = this.seekRequested;
       if (
-        this.lastFrameTime !== -1 &&
-        delta < interval - 1 &&
-        !pausedSeek &&
-        !directMotion
+        !first &&
+        !seek &&
+        !directMotion &&
+        frameTime + 1 < this.nextFrameTime
       ) {
         this.frameId = requestAnimationFrame(this.handleFrame);
         return;
       }
+      // 以目标时刻累计间隔，避免在 144 Hz 屏幕上将 60 FPS 取整到 48 FPS。
+      this.nextFrameTime =
+        first ||
+        seek ||
+        directMotion ||
+        frameTime - this.nextFrameTime >= interval
+          ? frameTime + interval
+          : this.nextFrameTime + interval;
+      const delta = first ? 0 : frameTime - this.lastFrameTime;
       this.lastFrameTime = frameTime;
-      const interlude =
-        player.timelineController?.getSnapshot?.().activeInterlude;
-      // 暂停时媒体时钟不动，进度没有变化就不必再推一次时间
-      if (this.playing || interlude || time !== this.lastPushedTime) {
-        this.lastPushedTime = time;
-        player.setCurrentTime(time);
-        this.syncPausedInterlude(player, interlude, time);
+      this.seekRequested = false;
+      // 仅在真正更新的帧取样。暂停时，跳转和播放状态变化会主动唤醒。
+      if (this.playing || seek || this.lastPushedTime < 0) {
+        const time = this.getCurrentTime();
+        if (this.playing || time !== this.lastPushedTime) {
+          player.setCurrentTime(time, seek && time !== this.lastPushedTime);
+          this.lastPushedTime = time;
+        }
+        // 先推送时间再读取快照，跳转进入间奏的第一帧就能同步圆点。
+        if (!this.playing)
+          this.syncPausedInterlude(
+            player,
+            player.timelineController.getSnapshot().activeInterlude,
+            time
+          );
       }
-      // 归位补间排在这里推进：setCurrentTime 可能触发一次带逐行延迟的播放排版，
-      // 补间用的连续滚动排版不带延迟、当帧把位置写死，这一次重算会把上面那些
-      // 延迟目标整个覆盖掉，update 写进 DOM 的就是补间位置，不会出现一行按
-      // 延迟目标停在旧位置而另一行已经走掉的那一帧。
+      // 归位计算覆盖 setCurrentTime 产生的逐行延迟，最后一帧仍然保护位移。
       const tween = this.returnScroll;
       if (tween) {
-        const progress = Math.min(
-          1,
-          (frameTime - tween.startedAt) / tween.duration
+        const progress = Math.max(
+          0,
+          Math.min(1, (frameTime - tween.startedAt) / tween.duration)
         );
         const eased = progress * progress * (3 - 2 * progress);
         player.scrollEngine.offset = tween.offset * (1 - eased);
         player.calcLayout('continuous-scroll');
         if (progress >= 1) this.returnScroll = null;
       }
-      // update 必须逐帧调用：滚动、窗口尺寸变化引起的排版都由它写进 DOM。
-      // 暂停期间跳过它会让歌词列表不再响应拖动。
-      this.holdLineTransitions(player);
+      this.holdLineTransitions(player, directMotion);
       player.update(delta);
-      this.frameId = requestAnimationFrame(this.handleFrame);
+      this.frameNumber += 1;
+      // CSS 过渡和词级动画由浏览器驱动。暂停后等待物理运动、入位保护与归位结束即可休眠。
+      this.frameId =
+        this.playing ||
+        directMotion ||
+        this.heldElements.size ||
+        this.seekRequested ||
+        this.hasPendingMotion(player)
+          ? requestAnimationFrame(this.handleFrame)
+          : 0;
     },
-    /**
-     * 暂停期间处在某段间奏里时，间奏演出会被锚定在跳转那一刻，
-     * 入场延迟要靠媒体时钟推进才能走完，而暂停时媒体时钟不动，
-     * 圆点就一直不可见。这里把演出区间清掉再按正常播放的排版理由重算，
-     * 锚点回到间奏起点，圆点停在播放进度对应的位置。
-     *
-     * 重算会让整棵子树重新排版，因此只在曲目、暂停时的进度与间奏区间
-     * 组成的组合发生变化时做一次，而不是逐帧重复。恢复播放时把记录清空，
-     * 这样下一次暂停进入间奏还能重新同步一次。
-     *
-     * @param {object} player AMLL 歌词播放器实例
-     * @param {object} interlude 当前生效的间奏区间，可能为空
-     * @param {number} time 当前播放进度（毫秒）
-     */
     syncPausedInterlude(player, interlude, time) {
-      if (this.playing || !interlude) {
+      if (!interlude) {
         this.pausedInterludeKey = '';
         return;
       }
-      const key = [
-        this.lineRevision,
-        time,
-        interlude.startTime,
-        interlude.endTime,
-      ].join('|');
+      const key = [time, interlude.startTime, interlude.endTime].join('|');
       if (key === this.pausedInterludeKey) return;
       this.pausedInterludeKey = key;
       player.interludeDots.clearInterlude(true);
       player.calcLayout('playback-tick');
     },
-    /**
-     * 接管播放器根元素上的播放进度变量写入。
-     *
-     * Chromium 91 缺少无前缀 mask-image，AMLL 走计算遮罩动画这条回退路径，
-     * 由播放器每帧往根元素写 `--amll-player-time`，词元素的 mask-position
-     * 再按这个变量做 calc。它不是注册过的自定义属性，每写一次都会让
-     * 播放器整棵子树重新计算样式，实测逐字歌词 8 秒里样式重算耗时 1.19 秒，
-     * 普通歌词没有任何元素消费它，这笔开销纯属浪费。
-     *
-     * 因此只拦截这一个属性：普通歌词整帧跳过写入，逐字歌词按帧节流。
-     *
-     * @param {object} player AMLL 歌词播放器实例
-     */
-    installPlayerTimeWrite(player) {
-      const style = player.getElement().style;
-      const setProperty = style.setProperty;
-      this.playerTimeStyle = style;
-      this.playerSetProperty = setProperty;
-      const owner = this;
-      Object.defineProperty(style, 'setProperty', {
-        // configurable 让销毁时能删掉这个自有属性，原型上的方法随即重新可见，
-        // writable 保持原型方法原本可写的语义
-        configurable: true,
-        writable: true,
-        value(property, value, priority) {
-          if (property === PLAYER_TIME_PROPERTY) {
-            if (!owner.wordLevel) return;
-            owner.playerTimePending += 1;
-            if (owner.playerTimePending < PLAYER_TIME_WRITE_INTERVAL) return;
-            // 计数涨到写入间隔就归零，暂停期间不再被调用，也不会一直累积
-            owner.playerTimePending = 0;
-          }
-          return setProperty.call(style, property, value, priority);
-        },
+    // core 在 insertBefore 之前通知。先移除位移过渡，避免初次定位从顶部滑入；
+    // 透明度、模糊和背景色仍按原来的时长过渡。
+    onGroupMounted(element) {
+      this.mountedGroups.add(element);
+      this.legacyResize?.observe(element);
+      this.holdTransition(
+        element,
+        DIRECT_MOTION_LINE_TRANSITION,
+        ENTRY_HOLD_FRAMES
+      );
+      this.startFrameLoop();
+    },
+    onGroupUnmounted(element) {
+      this.mountedGroups.delete(element);
+      this.legacyResize?.unobserve(element);
+      const held = this.heldElements.get(element);
+      if (held) element.style.transition = held.previous;
+      this.heldElements.delete(element);
+    },
+    holdTransition(element, transition, frames = 0) {
+      if (this.heldElements.has(element)) return;
+      this.heldElements.set(element, {
+        previous: element.style.transition,
+        until: this.frameNumber + frames,
       });
-    },
-    /** 删除接管时定义在 style 实例上的属性，恢复播放器原本的写入行为 */
-    restorePlayerTimeWrite() {
-      const style = this.playerTimeStyle;
-      if (style && this.playerSetProperty) delete style.setProperty;
-      this.playerTimeStyle = null;
-      this.playerSetProperty = null;
-    },
-    /**
-     * 位置不该由样式表的过渡承担时，给容器写一份去掉 transform 的过渡列表。
-     *
-     * 两种情况需要这样做：
-     *
-     * 1. 歌词行刚回到页面上。它的位移要等这一帧的样式提交才会写入，这中间浏览器
-     *    已经按没有位移的样子算过一次样式，样式表里的 `transform` 过渡会把这次
-     *    入位当成一次位移过渡，歌词行从容器顶部滑到自己的位置，页面上方因此闪过
-     *    一行歌词。
-     * 2. 位置正由 JS 逐帧驱动：滚动交互进行中（惯性滑动阶段也算），或者归位补间
-     *    进行中。关闭弹簧动画时样式表给歌词行容器与圆点容器挂了 `transform 0.5s`，
-     *    位置一帧改写一次，这条过渡就一帧重启一次，渲染出来的位置因此落后 JS 记录
-     *    的位置约一秒的距离。AMLL 判断一行该不该留在 DOM 里用的正是 JS 位置
-     *    （`isInRenderRange` → `hide()` 直接摘掉元素），滞后会让行在画面里被移出
-     *    DOM，重新进入范围时又一步跳到终点、压在还没走完的邻行上。
-     *
-     * 保护窗口结束后只剩被写过过渡的元素需要收尾，用集合记住它们即可，
-     * 不必再遍历全部歌词行。
-     *
-     * @param {object} player AMLL 歌词播放器实例
-     * @param {boolean} force 是否重新开始入位保护，用于整体重建这种一次定位全部歌词行的场合
-     */
-    holdLineTransitions(player, force = false) {
-      if (force) {
-        this.holdFrames = 3;
-        // 整体重建会把旧的歌词行元素整批丢弃，集合里留下的引用再也回不来
-        this.heldElements.clear();
+      if (element.style.transition !== transition) {
+        element.style.transition = transition;
+        if (element.isConnected) this.transitionWrite = element;
       }
-      const directMotion =
-        Boolean(player.scrollEngine?.isInteracting) ||
-        this.returnScroll !== null;
-      const holding = this.holdFrames > 0 || directMotion;
-      if (this.holdFrames > 0) this.holdFrames -= 1;
-      const held = this.heldElements;
-      if (!holding && held.size === 0) return;
-      let written = null;
-      const hold = (element, transition) => {
-        if (element.style.transition !== transition) {
-          element.style.transition = transition;
-          if (element.isConnected) written = element;
+    },
+    holdLineTransitions(player, directMotion) {
+      // 滚动开始时保护已挂载的行，后续进出的行由挂载通知处理。
+      if (directMotion && !this.directMotion) {
+        for (const element of this.mountedGroups)
+          this.holdTransition(element, DIRECT_MOTION_LINE_TRANSITION);
+        this.holdTransition(
+          player.interludeDots.getElement(),
+          DIRECT_MOTION_DOTS_TRANSITION
+        );
+      }
+      if (this.legacyMounts && directMotion) {
+        // 原版核心逐帧替换圆点容器的 style，滚动期间需要补回被清除的过渡。
+        const dots = player.interludeDots.getElement();
+        if (!dots.style.transition) {
+          dots.style.transition = DIRECT_MOTION_DOTS_TRANSITION;
+          this.transitionWrite = dots;
         }
-        held.set(element, transition);
-      };
-      const release = element => {
-        if (element.style.transition) {
-          element.style.transition = '';
-          if (element.isConnected) written = element;
-        }
-        held.delete(element);
-      };
-      const apply = (element, transition) => {
-        const needsHold =
-          holding || !element.parentElement || !element.style.transform;
-        if (needsHold) hold(element, transition);
-        else release(element);
-      };
-      if (holding) {
-        for (const group of player.currentLyricGroups) {
-          if (group.element) {
-            apply(group.element, DIRECT_MOTION_LINE_TRANSITION);
+      }
+      this.directMotion = directMotion;
+      if (!directMotion && this.heldElements.size) {
+        for (const [element, held] of this.heldElements) {
+          if (this.frameNumber < held.until) continue;
+          if (element.style.transition !== held.previous) {
+            element.style.transition = held.previous;
+            if (element.isConnected) this.transitionWrite = element;
           }
+          this.heldElements.delete(element);
         }
-        // 圆点容器与歌词行容器共用同一条样式表规则，滚动时位置同样要跟住内容
-        const dotsElement = player.interludeDots?.getElement?.();
-        if (dotsElement) apply(dotsElement, DIRECT_MOTION_DOTS_TRANSITION);
-      } else {
-        // 只处理写过的元素；删掉元素不会影响本次遍历的其余条目
-        for (const [element, transition] of held) apply(element, transition);
       }
-      // 先让浏览器按当前位移算一次样式，交还过渡后起点才会是当前位置。
-      // 读发生写入的那个元素本身即可，读宿主元素会把整棵歌词子树连带算进来
-      if (written) written.offsetHeight;
+      // 让交还过渡后的起点采用当前位移。一次批量修改只需要一次样式刷新。
+      if (this.transitionWrite) {
+        if (this.transitionWrite.isConnected) this.transitionWrite.offsetHeight;
+        this.transitionWrite = null;
+      }
     },
     handleLineClick(event) {
       // 点击歌词行会触发 Seek，AMLL 自己会回到当前行，这里的手动滚动状态随即失效
@@ -642,6 +605,7 @@ export default {
      * 因此这里自己安排一次回归。
      */
     handleScrollInput() {
+      this.startFrameLoop();
       // 用户重新滚动，正在进行的归位补间到此为止
       const returning = this.returnScroll !== null;
       this.cancelReturnScroll();
@@ -712,6 +676,7 @@ export default {
      * 播放排版的逐行延迟目标，交给帧循环推进才能保证每帧先算补间再写 DOM。
      */
     startReturnScroll() {
+      this.startFrameLoop();
       const player = this.player;
       const scrollEngine = player?.scrollEngine;
       const index = player?.timelineController?.getSnapshot?.().scrollToIndex;
