@@ -142,3 +142,25 @@ body[data-theme='dark'] .lyrics-page .vue-slider-dot-handle {
 .lyrics-page[data-theme='dark'] .vue-slider-dot-handle {
   background-color: #fff;
 }
+
+/* 手机和平板的封面、歌词进度条共用 .slider。只裁切轨道，保留外层触控区域。 */
+html[data-device='phone'] .lyrics-page .slider .vue-slider-rail,
+html[data-device='tablet'] .lyrics-page .slider .vue-slider-rail {
+  overflow: hidden;
+}
+
+html[data-device='phone'] .lyrics-page .slider .vue-slider-process,
+html[data-device='tablet'] .lyrics-page .slider .vue-slider-process {
+  border-radius: inherit;
+}
+
+/* 触摸结束后浏览器可能保留 hover，拖动反馈跟随组件自身的焦点状态。 */
+html[data-device='phone'] .lyrics-page .slider .vue-slider-dot-handle,
+html[data-device='tablet'] .lyrics-page .slider .vue-slider-dot-handle {
+  visibility: hidden;
+}
+
+html[data-device='phone'] .lyrics-page .slider .vue-slider-dot-handle-focus,
+html[data-device='tablet'] .lyrics-page .slider .vue-slider-dot-handle-focus {
+  visibility: visible;
+}
