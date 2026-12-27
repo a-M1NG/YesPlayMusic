@@ -70,7 +70,15 @@
             {{ date }}
           </div>
           <div class="cover">
-            <div ref="coverArt" class="cover-container">
+            <div
+              ref="coverArt"
+              class="cover-container"
+              :class="{
+                'mobile-cover': mobilePlayback,
+                'cover-paused':
+                  mobilePlayback && (hero ? hero.paused : !player.playing),
+              }"
+            >
               <div class="cover-image">
                 <FadeImage :src="imageUrl" @load="onCoverLoad" />
               </div>
@@ -228,7 +236,7 @@
                   $t(player.isPersonalFM ? 'player.dislike' : 'player.previous')
                 "
                 @click.stop="
-                  player.isPersonalFM ? moveToFMTrash() : playPrevTrack()
+                  player.isPersonalFM ? moveToFMTrash() : playPrevTrack($event)
                 "
               >
                 <svg-icon
@@ -284,6 +292,7 @@
                 <svg-icon :icon-class="playbackModeIcon" />
                 <span
                   v-if="!player.isPersonalFM"
+                  :key="playbackModeIndex"
                   class="mode-caption"
                   aria-hidden="true"
                   >{{ playbackModeLabel }}</span
@@ -745,6 +754,7 @@ import { isAccountLoggedIn } from '@/utils/auth';
 import { hasListSource, getListSourcePath } from '@/utils/playList';
 import locale from '@/locale';
 import viewport from '@/mixins/viewport';
+import { animateTrackSkip } from '@/utils/trackSkipMotion';
 
 // 渐变背景两层之间的过渡时长，与 .gradient-layer 的 opacity transition 保持一致
 const GRADIENT_FADE_DURATION = 500;
@@ -1327,6 +1337,8 @@ export default {
       this.stopHeroSettling();
       this.heroRunning = true;
       const hero = {
+        // 过渡期间固定大封面的缩放状态，交接后再响应播放状态的变化。
+        paused: !this.player.playing,
         style: {
           left: `${fromRect.left}px`,
           top: `${fromRect.top}px`,
@@ -1377,7 +1389,12 @@ export default {
       const radius = Number.parseFloat(
         window.getComputedStyle(element).borderTopLeftRadius
       );
-      return Number.isFinite(radius) ? radius : fallback;
+      if (!Number.isFinite(radius)) return fallback;
+      // 暂停时封面缩小，计算样式仍是缩放前的圆角。
+      const scale = element.offsetWidth
+        ? element.getBoundingClientRect().width / element.offsetWidth
+        : 1;
+      return radius * scale;
     },
     /**
      * 目标元素尚未完成布局时的兜底矩形。
@@ -1741,13 +1758,15 @@ export default {
         value: this.currentTrack?.id,
       });
     },
-    playPrevTrack() {
+    playPrevTrack(event) {
+      if (this.mobilePlayback) animateTrackSkip(event, -1);
       this.player.playPrevTrack();
     },
     playOrPause() {
       this.player.playOrPause();
     },
-    playNextTrack() {
+    playNextTrack(event) {
+      if (this.mobilePlayback) animateTrackSkip(event, 1);
       if (this.player.isPersonalFM) {
         this.player.playNextFMTrack();
       } else {
@@ -2374,6 +2393,15 @@ export default {
     height: var(--lyrics-cover-size);
     // 封面的圆角放在图层内部，图层切换时圆角不会跟着变化
     border-radius: 0.75em;
+    &.mobile-cover {
+      transform: scale(1);
+      @media (prefers-reduced-motion: no-preference) {
+        transition: transform 420ms cubic-bezier(0.22, 0.8, 0.26, 1);
+      }
+    }
+    &.cover-paused {
+      transform: scale(0.9);
+    }
   }
 
   .cover-image {
@@ -2756,6 +2784,18 @@ export default {
     font-weight: 500;
     line-height: 12px;
     pointer-events: none;
+    opacity: 0;
+    animation: mode-feedback 1.4s ease-out;
+  }
+}
+
+@keyframes mode-feedback {
+  0%,
+  76% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
   }
 }
 

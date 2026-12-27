@@ -195,6 +195,7 @@ import VueSlider from 'vue-slider-component';
 import { goToListSource, hasListSource } from '@/utils/playList';
 import { formatTrackTime } from '@/utils/common';
 import viewport from '@/mixins/viewport';
+import { animateTrackSkip } from '@/utils/trackSkipMotion';
 
 // 胶囊左右边缘拦截系统返回手势的感应宽度与最小移动距离
 const EDGE_GUARD_ZONE = 16;
@@ -305,13 +306,15 @@ export default {
       event.preventDefault();
     },
 
-    playPrevTrack() {
+    playPrevTrack(event) {
+      if (this.isPhone || this.isTablet) animateTrackSkip(event, -1);
       this.player.playPrevTrack();
     },
     playOrPause() {
       this.player.playOrPause();
     },
-    playNextTrack() {
+    playNextTrack(event) {
+      if (this.isPhone || this.isTablet) animateTrackSkip(event, 1);
       if (this.player.isPersonalFM) {
         this.player.playNextFMTrack();
       } else {
