@@ -5,6 +5,9 @@
       :class="{
         'no-lyric': noLyric,
         'is-stacked': !lyricsSplit,
+        'tablet-split': isTablet && lyricsSplit,
+        'tablet-portrait': isTablet && !isLandscape,
+        'wide-cover': !lyricsSplit && isLandscape,
         'pane-cover': mobilePane === 'cover',
         'pane-lyric': mobilePane === 'lyric',
         'hero-running': heroRunning,
@@ -490,13 +493,13 @@
         class="close-button back-button"
         @click="toggleLyrics"
       >
-        <button>
+        <button aria-label="关闭歌词">
           <svg-icon icon-class="arrow-down" />
         </button>
       </div>
-      <!-- 全屏切换只对桌面（split 布局）有意义 -->
+      <!-- 桌面分栏提供全屏切换，触屏使用返回与更多菜单。 -->
       <div
-        v-show="lyricsSplit"
+        v-show="lyricsSplit && !isTablet"
         class="close-button fullscreen-button"
         style="left: 24px"
         @click="fullscreen"
@@ -508,17 +511,41 @@
       </div>
       <!-- 封面面板右上角的更多入口，触摸设备上承担喜欢与收藏操作 -->
       <div
-        v-show="!lyricsSplit && (mobilePane === 'cover' || heroRunning)"
+        v-show="
+          (isTablet && lyricsSplit) ||
+          (!lyricsSplit && (mobilePane === 'cover' || heroRunning))
+        "
         class="more-button"
         @click.stop="openMoreMenu"
       >
-        <button>
+        <button aria-label="更多">
           <svg-icon icon-class="more" />
         </button>
       </div>
+      <button
+        v-if="
+          ((isTablet && lyricsSplit) ||
+            (!lyricsSplit && mobilePane === 'cover')) &&
+          isShowLyricTypeSwitch &&
+          settings.showLyricsTranslation
+        "
+        class="language-button"
+        :title="
+          $t(
+            lyricType === 'translation'
+              ? 'player.translationLyric'
+              : 'player.PronunciationLyric'
+          )
+        "
+        @click.stop="switchLyricType"
+        >{{ lyricType === 'translation' ? '译' : '音' }}</button
+      >
       <!-- 零尺寸锚点：ContextMenu 的根节点铺满父级，不能让它参与歌词页的布局 -->
       <div class="more-menu-anchor">
         <ContextMenu ref="moreMenu">
+          <div v-if="canDownloadTrack" class="item" @click="downloadCurrent">
+            {{ $t('contextMenu.downloadTrack') }}
+          </div>
           <div class="item" @click="likeATrack(player.currentTrack.id)">
             {{
               player.isCurrentTrackLiked
@@ -547,6 +574,8 @@ import ContextMenu from '@/components/ContextMenu.vue';
 import FadeImage from '@/components/FadeImage.vue';
 import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import { formatTrackTime } from '@/utils/common';
+import { enqueue } from '@/utils/downloadManager';
+import { supportsDownloads } from '@/utils/downloadPlatform';
 import { getLyric, getCloudLyric } from '@/api/track';
 import { copyLyric } from '@/utils/lyrics';
 import {
@@ -647,6 +676,14 @@ export default {
   },
   computed: {
     ...mapState(['player', 'settings', 'showLyrics']),
+    canDownloadTrack() {
+      return (
+        supportsDownloads &&
+        !!this.currentTrack?.id &&
+        !this.currentTrack.localFile &&
+        !this.currentTrack.privilege?.cs
+      );
+    },
     currentTrack() {
       return this.player.currentTrack;
     },
@@ -840,6 +877,17 @@ export default {
       this.suspendedLines = visible
         ? null
         : this.$refs.amllLyricPlayer?.lines || null;
+    },
+    lyricsSplit(split) {
+      this.cancelHero();
+      this.stopHeroSettling();
+      this.hideLyricControls();
+      if (this.active && (split || this.mobilePane === 'lyric'))
+        this.$nextTick(() => this.$refs.amllLyricPlayer?.requestSeek());
+    },
+    isLandscape() {
+      this.cancelHero();
+      this.stopHeroSettling();
     },
     mobilePane(pane) {
       // 进入歌词态从隐藏控制栏开始；回到封面也要收起，避免下次进入残留
@@ -1127,20 +1175,24 @@ export default {
     },
     /**
      * 目标元素尚未完成布局时的兜底矩形。
-     * 封面用 min(92vw, 72vmin) 与封面面板内容位置计算，缩略图按顶部信息条位置推算。
+     * 优先沿用当前封面所在列的尺寸，缩略图按顶部信息条位置推算。
      */
     getHeroFallbackRect(pane) {
       const viewport = window.visualViewport || window;
       const width = viewport.width || window.innerWidth;
       const height = viewport.height || window.innerHeight;
       if (pane === 'cover') {
-        const size = Math.min(width * 0.92, Math.min(width, height) * 0.72);
+        const size =
+          this.$refs.coverArt?.offsetWidth ||
+          Math.min(width * 0.82, height * 0.44);
         const inner = document.querySelector('.left-side > div');
         if (inner) {
           const rect = inner.getBoundingClientRect();
           if (rect.width) {
             return {
-              left: rect.left + (rect.width - size) / 2,
+              left: this.isLandscape
+                ? rect.left
+                : rect.left + (rect.width - size) / 2,
               top: rect.top,
               width: size,
               height: size,
@@ -1429,6 +1481,9 @@ export default {
       // 控件自己处理点击，封面面板的其余空白处都切到歌词页
       if (this.isCoverInteractiveTarget(e.target)) return;
       this.switchPane('lyric');
+    },
+    downloadCurrent() {
+      enqueue([this.currentTrack]);
     },
     openMoreMenu(e) {
       this.$refs.moreMenu.openMenu(e);
@@ -1767,6 +1822,7 @@ export default {
   padding-top: var(--safe-top, 0px);
   box-sizing: border-box;
   clip: rect(auto, auto, auto, auto);
+  height: var(--app-height, 100vh);
   // 歌词使用系统 CJK 字体栈：iOS 命中苹方，鸿蒙命中 HarmonyOS Sans，
   // 普通 Android 命中 Noto Sans CJK，Barlow 只作为拉丁字形的回退
   font-family: 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans CJK SC',
@@ -1793,8 +1849,8 @@ export default {
   position: absolute;
   top: 0;
   left: 0;
-  height: 100vh;
-  width: 100vw;
+  height: var(--app-height, 100vh);
+  width: 100%;
   // 背景层只负责绘制，不能拦截歌词页上的点击
   pointer-events: none;
 
@@ -1848,15 +1904,15 @@ export default {
   position: absolute;
   top: 0;
   left: 0;
-  height: 100vh;
-  width: 100vw;
+  height: var(--app-height, 100vh);
+  width: 100%;
   pointer-events: none;
 
   // 两层叠放：隐藏层保留上一组配色，可见层承载新配色并淡入
   .gradient-layer {
     position: absolute;
-    height: 100vh;
-    width: 100vw;
+    height: var(--app-height, 100vh);
+    width: 100%;
     opacity: 0;
     transition: opacity 0.5s ease;
 
@@ -2424,245 +2480,298 @@ export default {
   pointer-events: none;
 }
 
-.lyrics-page.is-stacked {
-  display: block;
-  overflow: hidden;
-
-  .left-side {
-    --lyrics-cover-size: min(92vw, 32vh, 72vmin);
-    --cover-top-space: 14vh;
-    --cover-info-space: 8vh;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    padding: var(--cover-top-space) calc(var(--safe-right) + 1rem)
-      calc(var(--safe-bottom) + 4vh) calc(var(--safe-left) + 1rem);
+// 大图和播放控制共享一条中心线，手机横屏改为封面与控制左右排列。
+@mixin touchControls {
+  .controls {
+    color: var(--color-text);
+    display: flex;
     flex-direction: column;
-    align-items: center;
-    justify-content: flex-start;
-    overflow-y: auto;
-    box-sizing: border-box;
-
-    > div {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      width: min(92vw, 100%);
-      min-height: 100%;
-      height: auto;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    min-width: 0;
+    text-align: left;
+    .title {
       margin: 0;
+      font-size: clamp(19px, 4.9vmin, 26px);
+      line-height: 1.32;
     }
-
-    .date {
-      display: none;
+    .subtitle {
+      margin-top: 4px;
+      font-size: clamp(15px, 3.8vmin, 19px);
     }
-
-    .cover {
-      --lyrics-cover-size: min(92vw, 32vh, 72vmin);
-      margin-top: 0;
-      cursor: pointer;
-    }
-
-    .controls {
-      max-width: none;
-      width: var(--lyrics-cover-size);
-      max-width: 100%;
-      margin: var(--cover-info-space) auto 0;
-      text-align: left;
-      display: flex;
-      flex-direction: column;
-      flex: 1 1 auto;
-      min-height: auto;
-
-      .title {
-        margin-top: 0;
-        font-size: var(--font-section);
+    .top-part {
+      width: 100%;
+      justify-content: space-between;
+      align-items: center;
+      .track-info {
+        flex: 1 1 0;
+        min-width: 0;
+        padding: 0 6px;
       }
-
-      .subtitle {
-        font-size: var(--font-body);
-      }
-
-      .subtitle .album {
-        display: none;
-      }
-
-      .top-part {
-        width: 100%;
-        padding: 0 0.5rem;
-        box-sizing: border-box;
-        justify-content: space-between;
-        align-items: flex-start;
-
-        .track-info {
-          flex: 1 1 0;
-          min-width: 0;
-          padding-right: 0.5rem;
-          text-align: left;
-        }
-
-        .top-right {
-          display: flex;
-          align-items: center;
-          gap: 0.5rem;
-        }
-
-        // 触摸设备没有音量硬件入口，音量条在封面面板隐藏
+      .top-right {
+        flex: none;
         .volume-control {
           display: none;
         }
-
         .buttons {
-          display: flex;
-          align-items: center;
-          gap: 0.5rem;
-
           button {
-            width: 2.75rem;
-            height: 2.75rem;
-            min-width: 2.75rem;
-            min-height: 2.75rem;
+            width: 48px;
+            height: 48px;
             margin: 0;
           }
-
           .svg-icon {
-            height: 1.5rem;
-            width: 1.5rem;
+            width: clamp(24px, 5vmin, 29px);
+            height: clamp(24px, 5vmin, 29px);
           }
         }
       }
-
-      .progress-bar {
+    }
+    .progress-bar {
+      width: 100%;
+      margin-top: clamp(10px, 2vh, 22px);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      .slider {
+        grid-area: 1 / 1 / 2 / -1;
         width: 100%;
-        margin-top: 1.25rem;
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        row-gap: 0.5rem;
-
-        .slider {
-          grid-column: 1 / -1;
-          grid-row: 1;
-          width: 100%;
-          min-width: 0;
+        min-width: 0;
+        padding: 0;
+      }
+      .progress-time {
+        font-size: clamp(13px, 2.1vmin, 16px);
+        font-variant-numeric: tabular-nums;
+        opacity: 0.73;
+        grid-row: 2;
+      }
+      .remaining {
+        text-align: right;
+      }
+    }
+    .media-controls {
+      display: grid;
+      width: 100%;
+      margin: clamp(14px, 4vh, 48px) 0 0;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-rows: auto auto;
+      row-gap: clamp(12px, 3.5vh, 42px);
+      justify-items: center;
+      align-items: center;
+      .media-side-left,
+      .middle,
+      .media-side-right {
+        display: contents;
+      }
+      .button-icon,
+      .middle button {
+        min-width: var(--tap);
+        min-height: var(--tap);
+        margin: 0;
+        padding: 0;
+        color: var(--color-text);
+      }
+      .middle button#play {
+        width: var(--play-tap);
+        height: var(--play-tap);
+        .svg-icon {
+          width: var(--play-size);
+          height: var(--play-size);
           padding: 0;
-        }
-
-        .progress-time {
-          font-size: 0.8125rem;
-          opacity: 0.58;
-          grid-row: 2;
-        }
-
-        .elapsed {
-          text-align: left;
-        }
-
-        .remaining {
-          text-align: right;
+          opacity: 1;
         }
       }
-
-      .media-controls {
-        position: relative;
-        width: 100%;
-        margin-top: auto;
-        padding: 0;
-        box-sizing: border-box;
-        grid-template-columns: repeat(3, auto);
-        grid-template-rows: auto auto;
-        justify-content: center;
-        column-gap: clamp(0.75rem, 4vw, 1.25rem);
-        row-gap: 7vh;
-
-        .media-side-left,
-        .media-side-right,
-        .middle {
-          display: contents;
+      .middle .media-previous-button,
+      .middle .media-next-button {
+        .svg-icon {
+          width: var(--skip-size);
+          height: var(--skip-size);
+          opacity: 0.95;
         }
-
-        .button-icon {
-          min-width: 3.375rem;
-          min-height: 3.375rem;
-          margin: 0;
-          justify-self: center;
+      }
+      .media-previous-button {
+        grid-area: 1/1;
+      }
+      #play {
+        grid-area: 1/2;
+      }
+      .media-next-button {
+        grid-area: 1/3;
+      }
+      .media-side-left .button-icon {
+        grid-area: 2/1;
+      }
+      .media-queue-button {
+        display: flex;
+        grid-area: 2/2;
+      }
+      .media-side-right .button-icon:first-child {
+        grid-area: 2/3;
+      }
+      .media-side-right .button-icon:not(:first-child) {
+        display: none;
+      }
+      .media-side-left .button-icon,
+      .media-side-right .button-icon,
+      .middle .media-queue-button {
+        min-width: var(--aux-tap);
+        min-height: var(--aux-tap);
+        .svg-icon {
+          height: var(--aux-size);
+          width: var(--aux-size);
+          opacity: 0.73;
         }
-
-        .media-side-left .button-icon,
-        .media-side-right > .button-icon:first-child,
-        .media-queue-button {
-          min-width: 2.75rem;
-          min-height: 2.75rem;
-          opacity: 0.62;
+        &.active .svg-icon {
+          opacity: 1;
         }
-
-        .media-side-left .button-icon.active,
-        .media-side-right > .button-icon.active,
-        .media-queue-button.active {
-          opacity: 0.92;
-        }
-
-        .media-side-left .button-icon {
-          grid-column: 1;
-          grid-row: 2;
-        }
-
-        .media-side-right > .button-icon:first-child {
-          grid-column: 3;
-          grid-row: 2;
-        }
-
-        .media-side-right > .button-icon:not(:first-child) {
-          position: absolute;
-          top: 0.5rem;
-          right: 0;
-          min-width: 2.75rem;
-          min-height: 2.75rem;
-        }
-
-        .media-previous-button {
-          grid-column: 1;
-          grid-row: 1;
-        }
-
-        #play {
-          grid-column: 2;
-          grid-row: 1;
-          min-width: 3.75rem;
-          min-height: 3.75rem;
-        }
-
-        .media-next-button {
-          grid-column: 3;
-          grid-row: 1;
-        }
-
-        .media-queue-button {
-          display: flex;
-          grid-column: 2;
-          grid-row: 2;
-        }
-
-        .media-side-left .svg-icon,
-        .media-side-right .svg-icon,
-        .media-queue-button .svg-icon {
-          height: 1.25rem;
-          width: 1.25rem;
-        }
-
-        .media-previous-button .svg-icon,
-        .media-next-button .svg-icon {
-          height: 1.3125rem;
-          width: 1.3125rem;
-        }
-
-        #play .svg-icon {
-          height: 1.875rem;
-          width: 1.875rem;
+        &.disabled {
+          opacity: 0.35;
         }
       }
     }
   }
+}
 
+.lyrics-page.is-stacked,
+.lyrics-page.tablet-split {
+  --room: calc(var(--app-height, 100vh) - var(--safe-top) - var(--safe-bottom));
+  --usable-width: calc(
+    var(--app-width, 100vw) - var(--safe-left) - var(--safe-right)
+  );
+  --play-size: clamp(42px, 12vmin, 56px);
+  --play-tap: clamp(68px, 18vmin, 84px);
+  --skip-size: clamp(32px, 8.8vmin, 42px);
+  --tap: clamp(56px, 14vmin, 72px);
+  --aux-size: clamp(25px, 6.6vmin, 31px);
+  --aux-tap: clamp(48px, 11vmin, 56px);
+  .left-side {
+    min-width: 0;
+    box-sizing: border-box;
+    .date {
+      display: none;
+    }
+    .cover {
+      margin: 0;
+    }
+    @include touchControls;
+  }
+  .back-button,
+  .more-button,
+  .language-button {
+    position: fixed;
+    top: calc(var(--safe-top) + 4px);
+    width: 48px;
+    height: 48px;
+    display: grid;
+    place-items: center;
+    opacity: 0.9;
+    color: var(--color-text);
+    z-index: 300;
+    .svg-icon {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+    }
+    button {
+      width: 100%;
+      height: 100%;
+    }
+  }
+  .back-button {
+    left: calc(var(--safe-left) + 8px);
+    right: auto;
+  }
+  .more-button {
+    right: calc(var(--safe-right) + 8px);
+  }
+  .language-button {
+    right: calc(var(--safe-right) + 56px);
+    font-weight: 600;
+    font-size: 18px;
+  }
+}
+
+.lyrics-page.is-stacked {
+  display: block;
+  overflow: hidden;
+  .left-side {
+    --lyrics-cover-size: min(
+      82vw,
+      calc(var(--usable-width) - 32px),
+      max(140px, calc(var(--room) - 342px)),
+      44vh
+    );
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 52px calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 16px)
+      calc(var(--safe-left) + 16px);
+    align-items: center;
+    justify-content: flex-start;
+    flex-direction: column;
+    overflow-y: auto;
+    > div {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: min(100%, max(var(--lyrics-cover-size), 85vw), 36rem);
+      margin: auto 0;
+      gap: clamp(18px, 5vh, 50px);
+    }
+    .cover {
+      --lyrics-cover-size: inherit;
+      cursor: pointer;
+    }
+    .controls .subtitle .album {
+      display: none;
+    }
+  }
+  &.tablet-portrait .left-side {
+    --lyrics-cover-size: min(
+      76vw,
+      calc(var(--usable-width) - 48px),
+      max(200px, calc(var(--room) - 431px)),
+      52vh,
+      42rem
+    );
+    > div {
+      width: min(100%, max(var(--lyrics-cover-size), 20rem));
+    }
+    .controls .media-controls {
+      max-width: 28rem;
+      align-self: center;
+    }
+  }
+  &.wide-cover .left-side {
+    --lyrics-cover-size: min(
+      calc(var(--usable-width) * 0.39),
+      max(120px, calc(var(--room) - 66px)),
+      23rem
+    );
+    --play-size: clamp(38px, 11vmin, 52px);
+    --play-tap: clamp(60px, 16vmin, 76px);
+    --skip-size: clamp(30px, 8.5vmin, 40px);
+    --tap: 54px;
+    padding: 48px calc(var(--safe-right) + 18px) calc(var(--safe-bottom) + 8px)
+      calc(var(--safe-left) + 18px);
+    > div {
+      display: grid;
+      width: min(100%, 56rem);
+      grid-template-columns: var(--lyrics-cover-size) minmax(0, 1fr);
+      gap: clamp(14px, 5vw, 52px);
+    }
+    .controls {
+      .progress-bar {
+        margin-top: 6px;
+      }
+      .media-controls {
+        margin-top: clamp(4px, 3vh, 16px);
+        row-gap: clamp(2px, 2vh, 12px);
+      }
+      .top-part .track-info {
+        padding-left: 0;
+      }
+    }
+  }
   .right-side {
     width: 100%;
     height: 100%;
@@ -2704,15 +2813,88 @@ export default {
   .more-button {
     --pane-fade-opacity: 0.88;
   }
+}
 
-  @media (min-aspect-ratio: 3 / 5) and (min-height: 40rem) {
+// 平板横屏保留并排歌词，控制区域和封面共享左栏尺寸。
+.lyrics-page.tablet-split {
+  padding: calc(var(--safe-top) + 52px) calc(var(--safe-right) + 4vw)
+    calc(var(--safe-bottom) + 16px) calc(var(--safe-left) + 4vw);
+  gap: clamp(28px, 5vw, 86px);
+  .left-side {
+    .date {
+      display: block;
+      position: fixed;
+      top: calc(var(--safe-top) + 16px);
+      left: 50%;
+      transform: translateX(-50%);
+      margin: 0;
+      font-size: 18px;
+    }
+    --lyrics-cover-size: min(
+      37vw,
+      max(10rem, calc(var(--room) - 386px)),
+      32rem
+    );
+    flex: 0 0 43%;
+    margin: 0;
+    justify-content: center;
+    transition: none;
+    > div {
+      width: min(100%, max(22rem, var(--lyrics-cover-size)));
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: clamp(12px, 2.6vh, 30px);
+    }
+    .cover {
+      --lyrics-cover-size: inherit;
+    }
+    .controls {
+      .media-controls {
+        margin-top: clamp(6px, 1.8vh, 24px);
+        row-gap: clamp(5px, 1.4vh, 18px);
+      }
+      .progress-bar {
+        margin-top: clamp(6px, 1.4vh, 16px);
+      }
+    }
+  }
+  .right-side {
+    flex: 1 1 0;
+    min-width: 0;
+    margin: 0;
+    .lyrics-container {
+      padding: 0;
+      max-width: none;
+    }
+  }
+  &.no-lyric {
+    justify-content: center;
     .left-side {
-      --lyrics-cover-size: min(90vw, 75vmin);
-      --cover-top-space: 5vh;
-      --cover-info-space: 2vh;
-
-      .cover {
-        --lyrics-cover-size: min(90vw, 75vmin);
+      transform: none;
+      flex-basis: min(100%, 30rem);
+    }
+    .right-side {
+      display: none;
+    }
+  }
+  @media (max-height: 690px) {
+    --play-size: 42px;
+    --play-tap: 60px;
+    --tap: 54px;
+    --skip-size: 32px;
+    --aux-size: 24px;
+    --aux-tap: 48px;
+    .left-side {
+      --lyrics-cover-size: min(36vw, max(110px, calc(var(--room) - 318px)));
+      > div {
+        gap: 12px;
+      }
+      .controls .title {
+        font-size: 20px;
+      }
+      .controls .subtitle {
+        font-size: 15px;
       }
     }
   }
