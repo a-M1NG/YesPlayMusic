@@ -1,14 +1,8 @@
 // 可用空间驱动的布局状态模块。
-// 结构性切换的唯一依据是根元素上的 data-layout 与 data-lyrics；
-// 组件样式只读取这两个属性，Vue 组件通过 @/mixins/viewport 订阅同一份状态。
-// Electron 13 对应 Chromium 91，这里不使用容器查询与 dvh。
-
-// 阈值以 16px 根字号写成基准像素，实际判断时按当前根字号换算
-export const LAYOUT_THRESHOLDS = {
-  compactBelow: 52 * 16,
-  splitMinWidth: 54 * 16,
-  splitMinHeight: 30 * 16,
-};
+// 在首屏、旋转和分屏变化时同步设备类别、屏幕方向及两个布局属性。
+import viewportPolicy from './viewportPolicy';
+import { LAYOUT_THRESHOLDS } from './viewportLimits';
+export { LAYOUT_THRESHOLDS };
 
 // 布局状态变化事件，detail 里携带完整快照
 export const LAYOUT_CHANGE_EVENT = 'layoutchange';
@@ -92,26 +86,12 @@ export function computeLayout(width, height, rootFontSize) {
     Number.isFinite(rootFontSize) && rootFontSize > 0
       ? rootFontSize
       : readRootFontSize();
-  const scale = rem / 16;
-  const safeWidth = Number.isFinite(width) ? width : 0;
-  const safeHeight = Number.isFinite(height) ? height : 0;
-  // 矮屏幕同样放不下完整控件，例如手机横屏也按紧凑布局处理
-  const compact =
-    safeWidth < LAYOUT_THRESHOLDS.compactBelow * scale ||
-    safeHeight < LAYOUT_THRESHOLDS.splitMinHeight * scale;
-  const split =
-    safeWidth >= LAYOUT_THRESHOLDS.splitMinWidth * scale &&
-    safeHeight >= LAYOUT_THRESHOLDS.splitMinHeight * scale;
-  return {
-    mode: compact ? 'compact' : 'regular',
-    lyrics: split ? 'split' : 'stacked',
-  };
-}
-
-function readCoarsePointer() {
-  return (
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(pointer: coarse)').matches
+  return viewportPolicy(
+    window,
+    Math.max(0, width || 0),
+    Math.max(0, height || 0),
+    rem,
+    LAYOUT_THRESHOLDS
   );
 }
 
@@ -119,15 +99,15 @@ function readLayoutMetrics() {
   const width = readViewportWidth();
   const height = readViewportHeight();
   const rootFontSize = readRootFontSize();
-  const state = computeLayout(width, height, rootFontSize);
-  return {
-    mode: state.mode,
-    lyrics: state.lyrics,
-    width,
-    height,
-    rootFontSize,
-    coarsePointer: readCoarsePointer(),
-  };
+  const style = getComputedStyle(document.documentElement);
+  const inset = side =>
+    parseFloat(style.getPropertyValue('--safe-' + side)) || 0;
+  const state = computeLayout(
+    width - inset('left') - inset('right'),
+    height - inset('top') - inset('bottom'),
+    rootFontSize
+  );
+  return { ...state, width, height, rootFontSize };
 }
 
 /**
@@ -138,21 +118,12 @@ function readLayoutMetrics() {
  */
 export function applyLayout(state) {
   const root = document.documentElement;
-  const metrics = readLayoutMetrics();
-  const mode = state && state.mode ? state.mode : metrics.mode;
-  const lyrics = state && state.lyrics ? state.lyrics : metrics.lyrics;
-  root.dataset.layout = mode;
-  root.dataset.lyrics = lyrics;
-  root.style.setProperty('--app-width', `${metrics.width}px`);
-  syncAppHeight();
-  const detail = {
-    mode,
-    lyrics,
-    width: metrics.width,
-    height: metrics.height,
-    rootFontSize: metrics.rootFontSize,
-    coarsePointer: metrics.coarsePointer,
-  };
+  const detail =
+    state && state.width ? state : { ...readLayoutMetrics(), ...state };
+  const { mode, lyrics, device, orientation, width, height } = detail;
+  Object.assign(root.dataset, { layout: mode, lyrics, device, orientation });
+  root.style.setProperty('--app-width', width + 'px');
+  root.style.setProperty('--app-height', height + 'px');
   window.dispatchEvent(new window.CustomEvent(LAYOUT_CHANGE_EVENT, { detail }));
   return detail;
 }
@@ -222,14 +193,11 @@ export function installLayoutObserver() {
     frame = 0;
     if (disposed) return;
     const metrics = readLayoutMetrics();
-    const state = computeLayout(
-      metrics.width,
-      metrics.height,
-      metrics.rootFontSize
-    );
     const signature = [
-      state.mode,
-      state.lyrics,
+      metrics.mode,
+      metrics.lyrics,
+      metrics.device,
+      metrics.orientation,
       metrics.width,
       metrics.height,
       metrics.rootFontSize,
@@ -237,7 +205,7 @@ export function installLayoutObserver() {
     ].join('|');
     if (signature === lastSignature) return;
     lastSignature = signature;
-    applyLayout(state);
+    applyLayout(metrics);
   };
   const schedule = () => {
     if (disposed || frame) return;
@@ -246,6 +214,7 @@ export function installLayoutObserver() {
 
   window.addEventListener('resize', schedule);
   window.addEventListener('orientationchange', schedule);
+  window.addEventListener('ypm-native-viewport', schedule);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', schedule);
     window.visualViewport.addEventListener('scroll', schedule);
@@ -280,6 +249,7 @@ export function installLayoutObserver() {
     frame = 0;
     window.removeEventListener('resize', schedule);
     window.removeEventListener('orientationchange', schedule);
+    window.removeEventListener('ypm-native-viewport', schedule);
     if (window.visualViewport) {
       window.visualViewport.removeEventListener('resize', schedule);
       window.visualViewport.removeEventListener('scroll', schedule);

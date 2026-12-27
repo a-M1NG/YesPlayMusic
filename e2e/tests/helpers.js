@@ -27,7 +27,7 @@ function sweepSizes() {
 let cachedThresholds = null;
 
 /**
- * 从 src/utils/layout.js 读取 LAYOUT_THRESHOLDS 的基准像素值。
+ * 从 src/utils/viewportLimits.js 读取 LAYOUT_THRESHOLDS 的基准像素值。
  * 直接读取源码，阈值调整后测试会跟着变化，不会留下一份过期的副本。
  * @returns {{ compactBelow: number, splitMinWidth: number, splitMinHeight: number }}
  */
@@ -39,14 +39,14 @@ function readLayoutThresholds() {
     '..',
     'src',
     'utils',
-    'layout.js'
+    'viewportLimits.js'
   );
   const source = readFileSync(sourcePath, 'utf8');
   const readFactor = name => {
     const pattern = new RegExp(name + '\\s*:\\s*([0-9.]+)\\s*\\*\\s*([0-9.]+)');
     const match = pattern.exec(source);
     if (!match) {
-      throw new Error('无法从 src/utils/layout.js 读取 ' + name + ' 的阈值');
+      throw new Error('无法从 src/utils/viewportLimits.js 读取 ' + name + ' 的阈值');
     }
     return Number(match[1]) * Number(match[2]);
   };

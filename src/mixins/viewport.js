@@ -17,11 +17,14 @@ function createInitialState() {
     (viewport && viewport.height) || window.innerHeight || 0
   );
   return {
+    device: root.dataset.device || 'desktop',
+    orientation: root.dataset.orientation,
     mode: root.dataset.layout === 'compact' ? 'compact' : 'regular',
     lyrics: root.dataset.lyrics === 'split' ? 'split' : 'stacked',
     coarsePointer:
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia(COARSE_POINTER_QUERY).matches,
+      ['phone', 'tablet'].includes(root.dataset.device) ||
+      (typeof window.matchMedia === 'function' &&
+        window.matchMedia(COARSE_POINTER_QUERY).matches),
     appHeight: readStoredNumber(root, '--app-height', viewportHeight),
     width: root.clientWidth || window.innerWidth || 0,
     rootFontSize: readRootFontSize(),
@@ -35,6 +38,15 @@ export default {
     };
   },
   computed: {
+    isPhone() {
+      return this.layoutState.device === 'phone';
+    },
+    isTablet() {
+      return this.layoutState.device === 'tablet';
+    },
+    isLandscape() {
+      return this.layoutState.orientation === 'landscape';
+    },
     isCompact() {
       return this.layoutState.mode === 'compact';
     },
@@ -55,6 +67,8 @@ export default {
     this.handleViewportLayoutChange = event => {
       const detail = event && event.detail;
       if (!detail) return;
+      this.layoutState.device = detail.device;
+      this.layoutState.orientation = detail.orientation;
       if (detail.mode) this.layoutState.mode = detail.mode;
       if (detail.lyrics) this.layoutState.lyrics = detail.lyrics;
       this.layoutState.coarsePointer = !!detail.coarsePointer;

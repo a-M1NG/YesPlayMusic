@@ -62,6 +62,10 @@ module.exports = {
     index: {
       entry: 'src/main.js',
       template: 'public/index.html',
+      viewportPolicy: require('./src/utils/viewportPolicy').toString(),
+      viewportLimits: JSON.stringify(
+        require('./src/utils/viewportLimits').LAYOUT_THRESHOLDS
+      ),
       filename: 'index.html',
       title: 'YesPlayMusic',
       chunks: ['main', 'chunk-vendors', 'chunk-common', 'index'],

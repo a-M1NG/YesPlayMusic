@@ -20,19 +20,12 @@
           (viewport && viewport.height) || window.innerHeight || 0
         );
         var rootFontSize = parseFloat(getComputedStyle(root).fontSize) || 16;
-        var scale = rootFontSize / 16;
-        root.setAttribute(
-          'data-layout',
-          width < 52 * 16 * scale || height < 30 * 16 * scale
-            ? 'compact'
-            : 'regular'
-        );
-        root.setAttribute(
-          'data-lyrics',
-          width >= 54 * 16 * scale && height >= 30 * 16 * scale
-            ? 'split'
-            : 'stacked'
-        );
+        var classify = <%= htmlWebpackPlugin.options.viewportPolicy %>;
+        var metrics=classify(window,width,height,rootFontSize,<%= htmlWebpackPlugin.options.viewportLimits %>);
+        root.dataset.layout=metrics.mode;
+        root.dataset.lyrics=metrics.lyrics;
+        root.dataset.device=metrics.device;
+        root.dataset.orientation=metrics.orientation;
         root.style.setProperty('--app-width', width + 'px');
         root.style.setProperty('--app-height', height + 'px');
       })();
