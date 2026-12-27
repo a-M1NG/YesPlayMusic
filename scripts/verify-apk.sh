@@ -51,6 +51,7 @@ SIGNATURE="$("$APKSIGNER" verify --print-certs "$APK" 2>&1)" || {
 echo "$SIGNATURE" | grep -E "^(Verifies|Number of signers|Signer #1 certificate DN|Signer #1 certificate SHA-256 digest)"
 
 echo "== assets =="
+node "$PROJECT_ROOT/tools/mobile/check-fonts.cjs" "$APK"
 ASSETS="$(unzip -l "$APK")"
 echo "$ASSETS" | grep -E "assets/public/index.html|assets/public/js/.*[.]js$|assets/public/css/.*[.]css$"
 

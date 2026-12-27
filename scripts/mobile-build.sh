@@ -4,6 +4,7 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$PROJECT_ROOT/scripts/env.sh"
 cd "$PROJECT_ROOT"
+node tools/mobile/check-fonts.cjs
 
 # Gradle 只打包 assets，不会报告应用内的 Node 依赖缺失。
 NODE_ASSETS=android/app/src/main/assets/nodejs
