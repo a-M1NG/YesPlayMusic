@@ -1,29 +1,66 @@
-// 把 perf-metrics.js 的 JSON 输出压缩成一行，便于批量对比
-let buffer = '';
-process.stdin.on('data', chunk => { buffer += chunk; });
-process.stdin.on('end', () => {
-  const data = JSON.parse(buffer);
+// 将采样报告压缩成一行，支持历史报告的独立 rAF 数据。
+function formatReport(data) {
+  const config = data.配置;
+  const page = data.页面帧 || data.帧;
+  const updates = data.歌词更新;
+  const writes = data.遮罩时钟写入;
+  const count = (name, unit = '') =>
+    data.主线程计数[name] == null ? '不可用' : data.主线程计数[name] + unit;
   const row = [
-    `曲目=${data.配置.曲目}`,
-    `秒=${data.配置.秒数}`,
-    `弹簧=${data.配置.弹簧 ? '开' : '关'}`,
-    `翻译=${data.配置.翻译 ? '开' : '关'}`,
-    `背景=${data.配置.背景}`,
-    `歌词页=${data.配置.歌词页可见 ? '显示' : '隐藏'}`,
-    `播放=${data.实际播放状态.playing ? '是' : '否'}`,
-    `行数=${data.实际播放状态.行数}`,
-    `帧/秒=${data.帧.每秒}`,
-    `中位=${data.帧.中位数毫秒}`,
-    `p95=${data.帧.p95毫秒}`,
-    `超25ms=${data.帧.超过25毫秒帧数}`,
-    `长任务=${data.长任务.次数}/${data.长任务.总毫秒}ms`,
-    `样式写入=${data.样式写入.总数}`,
-    `时间变量写入=${(data.setProperty.find(item => item[0] === '--amll-player-time') || [null, 0])[1]}`,
-    `布局次数=${data.主线程计数.LayoutCount}`,
-    `样式重算=${data.主线程计数.RecalcStyleCount}`,
-    `重算耗时=${data.主线程计数.RecalcStyleDuration}s`,
-    `脚本耗时=${data.主线程计数.ScriptDuration}s`,
-    `任务耗时=${data.主线程计数.TaskDuration}s`,
+    '补丁=' + (config.补丁 || 'baseline'),
+    '曲目=' + config.曲目,
+    '秒=' + config.秒数,
+    '弹簧=' + (config.弹簧 ? '开' : '关'),
+    '翻译=' + (config.翻译 ? '开' : '关'),
+    '背景=' + config.背景,
+    '歌词页=' + (config.歌词页可见 ? '显示' : '隐藏'),
+    '播放=' + (data.实际播放状态.playing ? '是' : '否'),
+    '行数=' + data.实际播放状态.行数,
+    '页面rAF/秒=' + page.每秒,
+    '页面rAF中位毫秒=' + page.中位数毫秒,
+    '页面rAF-p95毫秒=' + page.p95毫秒,
+    '页面rAF超25ms=' + page.超过25毫秒帧数,
   ];
-  console.log(row.join('  '));
-});
+  if (updates)
+    row.push(
+      '目标帧率=' + (data.实际播放状态.目标帧率 ?? '无'),
+      '歌词update/秒=' + updates.每秒,
+      '歌词update总毫秒=' + updates.调用总毫秒,
+      '歌词update-p95毫秒=' + (updates.p95毫秒 ?? '无'),
+      'setCurrentTime/秒=' + data.播放时间同步.每秒,
+      'setCurrentTime总毫秒=' + data.播放时间同步.调用总毫秒,
+      '遮罩时钟帧/秒=' + (data.遮罩时钟帧?.每秒 ?? '未知'),
+      '行时间写入=' + writes.歌词行,
+      '根时间写入=' +
+        (data.实际播放状态.时间变量接管 ? '旧版接管，无法统计' : writes.根元素),
+      '拦截写入=' + writes.拦截,
+      '遮罩路径=' + (data.实际播放状态.遮罩路径 || '无')
+    );
+  else
+    row.push(
+      '历史时间写入=' +
+        (data.setProperty?.find(
+          ([name]) => name === '--amll-player-time'
+        )?.[1] ?? '未知')
+    );
+  row.push(
+    '长任务=' +
+      (data.长任务
+        ? data.长任务.次数 + '/' + data.长任务.总毫秒 + 'ms'
+        : '不可用'),
+    '属性变更=' + (data.属性变更 || data.样式写入).总数,
+    '布局次数=' + count('LayoutCount'),
+    '布局耗时=' + count('LayoutDuration', 's'),
+    '样式重算=' + count('RecalcStyleCount'),
+    '重算耗时=' + count('RecalcStyleDuration', 's'),
+    '脚本耗时=' + count('ScriptDuration', 's'),
+    '任务耗时=' + count('TaskDuration', 's')
+  );
+  return row.join('  ');
+}
+
+if (require.main === module) {
+  const report = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+  console.log(formatReport(report));
+}
+module.exports = { formatReport };
