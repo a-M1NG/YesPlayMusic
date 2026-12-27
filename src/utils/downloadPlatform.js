@@ -137,7 +137,11 @@ async function transfer(task) {
         mtime: temp.mtime,
       });
     }
-    if (job.stop) return { status: job.stop };
+    if (job.stop) {
+      // 标签修复的副本可从系统目录再次取得。普通暂停任务保留下载断点。
+      if (task.repair || job.stop === 'cancelled') await release(true);
+      return { status: job.stop };
+    }
     let state = await request(session, 'start', work);
     job.started = true;
     if (job.stop) await stop(job, id);
@@ -175,6 +179,7 @@ async function transfer(task) {
       ],
     };
   } catch (error) {
+    if (task.repair && job.session && !job.started) await release(true);
     if (job.stop && !job.committing) return { status: job.stop };
     const reason = [
       'permission',

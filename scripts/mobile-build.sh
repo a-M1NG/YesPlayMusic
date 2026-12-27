@@ -6,7 +6,7 @@ source "$PROJECT_ROOT/scripts/env.sh"
 cd "$PROJECT_ROOT"
 
 node scripts/build-mobile-downloads.cjs
-yarn build
+VUE_APP_EMBEDDED_API="${VUE_APP_EMBEDDED_API:-1}" yarn build
 npx cap sync android
 
 cd android

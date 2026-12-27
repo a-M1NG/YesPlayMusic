@@ -40,6 +40,9 @@ service.interceptors.request.use(function (config) {
   config.baseURL = effectiveBaseURL;
 
   if (!config.params) config.params = {};
+  if (config.downloadRequest && config.params.cookie === '') {
+    config.withCredentials = false;
+  }
   if (effectiveBaseURL.length) {
     if (
       effectiveBaseURL[0] !== '/' &&
