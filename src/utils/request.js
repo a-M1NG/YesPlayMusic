@@ -66,6 +66,10 @@ service.interceptors.response.use(
     /** @type {import('axios').AxiosResponse | null} */
     let response;
     let data;
+    // 下载请求自行处理授权、限流和重试，匿名请求失败不应清除当前登录信息。
+    if (error.config?.downloadRequest) {
+      return Promise.reject(error);
+    }
     if (error === 'TypeError: baseURL is undefined') {
       response = error;
       data = error;
