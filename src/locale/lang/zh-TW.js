@@ -270,6 +270,8 @@ export default {
     },
   },
   downloads: {
+    apply: '套用至尚未開始的任務',
+    updated: '已更新 {count} 首等待中的歌曲',
     title: '下載',
     view: '查看下載',
     empty: '還沒有下載任務',
@@ -280,7 +282,8 @@ export default {
     added: '已加入 {count} 首歌曲',
     addedDuplicates: '新增 {count} 首，已有 {duplicates} 首在佇列中',
     duplicate: '相同目錄和音質的任務已在佇列中',
-    finished: '下載佇列已處理完畢，失敗 {count} 首',
+    finished: '已儲存或已存在 {done} 首，略過 {skipped} 首，失敗 {count} 首',
+    missingDetails: '無法取得歌曲資訊',
     storage: '無法儲存下載紀錄，退出後任務可能遺失。',
     summary: '共 {total} 首，剩餘 {remaining} 首',
     eta: '剩餘 {time}',

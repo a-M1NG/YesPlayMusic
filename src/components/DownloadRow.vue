@@ -90,7 +90,11 @@ export default {
       return ['done', 'exists'].includes(this.task.status);
     },
     subtitle() {
-      return [this.task.artists.join(', '), this.task.album]
+      return [
+        this.task.artists.join(', '),
+        this.task.album,
+        this.transfer ? this.format : '',
+      ]
         .filter(Boolean)
         .join(' · ');
     },

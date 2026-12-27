@@ -261,6 +261,8 @@ export default {
     },
   },
   downloads: {
+    apply: 'Başlamamış görevlere uygula',
+    updated: '{count} bekleyen şarkı güncellendi',
     title: 'İndirilenler',
     view: 'İndirmeleri göster',
     empty: 'Henüz indirme yok',
@@ -272,7 +274,9 @@ export default {
     added: '{count} şarkı eklendi',
     addedDuplicates: '{count} eklendi, {duplicates} zaten sırada',
     duplicate: 'Bu klasör ve kalite için zaten sırada',
-    finished: 'Sıra tamamlandı · {count} başarısız',
+    finished:
+      'Kaydedilen veya mevcut {done} · Atlanan {skipped} · Hatalı {count}',
+    missingDetails: 'Şarkı bilgileri alınamadı',
     storage: 'Kayıt yapılamıyor. Çıkışta görevler kaybolabilir.',
     summary: '{total} şarkı · {remaining} kaldı',
     eta: '{time} kaldı',

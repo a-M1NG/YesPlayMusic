@@ -43,7 +43,7 @@ async function query(url, params, signal) {
 
 export async function downloadDetails(ids, signal) {
   const result = await query('/song/detail', { ids: ids.join(',') }, signal);
-  if (!Array.isArray(result.songs)) throw downloadError('details', true);
+  if (!Array.isArray(result.songs)) throw downloadError('missingDetails', true);
   const permissions = new Map((result.privileges || []).map(p => [p.id, p]));
   return result.songs.map(song => ({
     ...song,

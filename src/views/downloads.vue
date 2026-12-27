@@ -39,7 +39,7 @@
       <div class="overview-label">
         <span>{{
           $t('downloads.summary', {
-            total: counts.all,
+            total: queue.total,
             remaining: queue.remaining + counts.paused,
           })
         }}</span>

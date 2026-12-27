@@ -230,9 +230,12 @@
         </div>
       </div>
 
-      <h3 v-if="isElectron" ref="downloads" class="download-heading">{{
-        $t('settings.download')
-      }}</h3>
+      <h3 v-if="isElectron" ref="downloads" class="download-heading">
+        {{ $t('settings.download') }}
+        <button v-if="hasWaiting" @click="updateWaiting">{{
+          $t('downloads.apply')
+        }}</button>
+      </h3>
       <div v-if="isElectron" class="item">
         <div class="left">
           <div class="title">{{ $t('settings.downloadPath') }}</div>
@@ -1033,7 +1036,12 @@
 
 <script>
 import { mapState, mapActions } from 'vuex';
-import { chooseFolder } from '@/utils/downloadManager';
+import {
+  chooseFolder,
+  downloads,
+  canUpdateTask,
+  updateWaiting,
+} from '@/utils/downloadManager';
 import { isLooseLoggedIn, doLogout } from '@/utils/auth';
 import { auth as lastfmAuth } from '@/api/lastfm';
 import {
@@ -1084,6 +1092,9 @@ export default {
       return this.$t('settings.downloadPathDefault', {
         path: this.defaultDownloadPath,
       });
+    },
+    hasWaiting() {
+      return downloads.tasks.some(canUpdateTask);
     },
     downloadFields() {
       if (!this.isElectron) return [];
@@ -1773,6 +1784,7 @@ export default {
   },
   methods: {
     ...mapActions(['showToast']),
+    updateWaiting,
     setDownload(key, value) {
       this.$store.commit('updateSettings', { key, value });
     },
@@ -1934,10 +1946,14 @@ export default {
 <style lang="scss" scoped>
 .download-heading {
   scroll-margin-top: 90px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
 }
 .download-path {
   max-width: 420px;
   overflow-wrap: anywhere;
+  word-break: break-all;
 }
 .settings-page {
   display: flex;

@@ -275,6 +275,8 @@ export default {
     },
   },
   downloads: {
+    apply: 'Apply to unstarted tasks',
+    updated: 'Updated {count} waiting tracks',
     title: 'Downloads',
     view: 'View downloads',
     empty: 'No downloads yet',
@@ -286,7 +288,8 @@ export default {
     added: 'Added {count} tracks',
     addedDuplicates: 'Added {count}, already queued {duplicates}',
     duplicate: 'Already queued for this folder and quality',
-    finished: 'Queue finished · {count} failed',
+    finished: 'Saved or existing {done} · Skipped {skipped} · Failed {count}',
+    missingDetails: 'Missing song details',
     storage: 'Cannot save downloads. Tasks may be lost on exit.',
     summary: '{total} tracks · {remaining} remaining',
     eta: '{time} left',

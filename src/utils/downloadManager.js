@@ -35,12 +35,16 @@ let firstOrder = 0,
   lastOrder = 0;
 let slowUntil = 0;
 let busy = false;
+// 只统计本轮加入、恢复或重试的任务，历史记录不影响新批次的进度。
+const batchTasks = new Set();
+const paused = new Set();
 
 export const downloads = Vue.observable({
   tasks: [],
   loaded: false,
   speed: 0,
   progress: 0,
+  total: 0,
   remaining: 0,
   storageError: false,
 });
@@ -60,6 +64,8 @@ function storageError() {
 
 // 批量保存状态变更。临时地址、登录信息、歌词内容都不会写入任务表。
 function save(task) {
+  if (task.status === 'paused') paused.add(task);
+  else paused.delete(task);
   pendingWrites.add(task);
   if (flushScheduled) return;
   flushScheduled = true;
@@ -72,6 +78,7 @@ function save(task) {
 }
 
 function queue(task) {
+  batchTasks.add(task);
   task.status = task.ready ? 'queued' : 'details';
   (task.ready ? ready : missing).add(task);
   save(task);
@@ -112,9 +119,13 @@ async function restore() {
       lastOrder = Math.max(lastOrder, t.order);
       byId.set(t.id, t);
       t.speed = 0;
-      if (!terminal.includes(t.status) && t.status !== 'paused') {
-        if (settings().downloadResume) queue(t);
-        else t.status = 'paused';
+      if (!terminal.includes(t.status)) {
+        if (settings().downloadResume && t.status !== 'paused') queue(t);
+        else {
+          t.status = 'paused';
+          batchTasks.add(t);
+          save(t);
+        }
       }
     }
     downloads.tasks = records;
@@ -229,7 +240,7 @@ async function prepare() {
     if (task.status !== 'details' || missing.has(task)) continue;
     const track = result?.get(task.trackId);
     if (!track?.name)
-      scheduleRetry(task, error || downloadError('details', true));
+      scheduleRetry(task, error || downloadError('missingDetails', true));
     else {
       Object.assign(task, metadata(track, task.batch), {
         attempts: 0,
@@ -327,8 +338,8 @@ function refreshStats() {
     if (task.total) partial += Math.min(1, task.received / task.total);
   }
   downloads.speed = speed;
-  downloads.progress = downloads.tasks.length
-    ? Math.min(100, (100 * (completed + partial)) / downloads.tasks.length)
+  downloads.progress = downloads.total
+    ? Math.min(100, (100 * (completed + partial)) / downloads.total)
     : 0;
 }
 
@@ -338,14 +349,13 @@ function pump() {
   if (Date.now() < slowUntil) {
     clearTimeout(wake);
     wake = setTimeout(pump, slowUntil - Date.now() + 10);
-    return;
   }
-  if (missing.size && !fetching) prepare();
+  if (Date.now() >= slowUntil && missing.size && !fetching) prepare();
   const max = Math.max(
     1,
     Math.min(5, Number(settings().downloadConcurrency) || 2)
   );
-  while (ready.size && running.size < max) {
+  while (Date.now() >= slowUntil && ready.size && running.size < max) {
     const task = ready.values().next().value;
     ready.delete(task);
     const job = { task, controller: new AbortController() };
@@ -358,27 +368,33 @@ function pump() {
     running.size +
     timers.size +
     (fetching?.items.filter(t => t.status === 'details').length || 0);
-  completed =
-    downloads.tasks.length -
-    downloads.remaining -
-    downloads.tasks.filter(t => t.status === 'paused').length;
+  downloads.total = batchTasks.size;
+  completed = batchTasks.size - downloads.remaining - paused.size;
+  for (const task of paused) {
+    if (task.total) completed += Math.min(1, task.received / task.total);
+  }
   refreshStats();
-  if (
-    busy &&
-    !downloads.remaining &&
-    !downloads.tasks.some(t => t.status === 'paused')
-  ) {
+  if (busy && !downloads.remaining && !paused.size) {
     busy = false;
-    if (settings().downloadNotify) {
-      const count = downloads.tasks.filter(t => t.status === 'failed').length;
-      const text = locale.t('downloads.finished', { count });
+    const tasks = Array.from(batchTasks);
+    batchTasks.clear();
+    if (
+      settings().downloadNotify &&
+      tasks.some(t => t.status !== 'cancelled')
+    ) {
+      const count = tasks.filter(t => t.status === 'failed').length;
+      const done = tasks.filter(t =>
+        ['done', 'exists'].includes(t.status)
+      ).length;
+      const skipped = tasks.filter(t => t.status === 'skipped').length;
+      const text = locale.t('downloads.finished', { count, done, skipped });
       if (
         document.hidden &&
         window.Notification &&
         Notification.permission === 'granted'
       )
         new Notification('YesPlayMusic', { body: text, silent: true });
-      else toast('finished', { count }, true);
+      else toast('finished', { count, done, skipped }, true);
     }
   }
 }
@@ -410,7 +426,7 @@ function stop(task, pause) {
     missing.delete(task);
     clearTimeout(timers.get(task.id));
     timers.delete(task.id);
-    if (!pause && task.received) discard(task);
+    if (!pause && (task.received || task.attempts)) discard(task);
     task.status = status;
     save(task);
   }
@@ -432,9 +448,10 @@ export const cancelQueued = () =>
   );
 
 function retry(items) {
+  const retrying = new Set(items);
   const keys = new Set(
     downloads.tasks
-      .filter(t => !terminal.includes(t.status) && t.status !== 'paused')
+      .filter(t => !terminal.includes(t.status) && !retrying.has(t))
       .map(taskKey)
   );
   for (const task of items) {
@@ -485,6 +502,37 @@ export function prioritize(id) {
   pump();
 }
 
+export function canUpdateTask(task) {
+  return (
+    ['queued', 'details', 'paused'].includes(task.status) &&
+    !task.repair &&
+    !task.received
+  );
+}
+
+// 用户主动应用设置时，保留已有下载进度，避免变更目录后留下无法恢复的临时文件。
+export function updateWaiting() {
+  const options = taskOptions(settings());
+  const keys = new Set(
+    downloads.tasks.filter(t => !terminal.includes(t.status)).map(taskKey)
+  );
+  let count = 0;
+  for (const task of downloads.tasks) {
+    if (!canUpdateTask(task)) continue;
+    const old = taskKey(task);
+    const key = taskKey({ ...task, options });
+    if (old !== key && keys.has(key)) continue;
+    keys.delete(old);
+    keys.add(key);
+    task.options = options;
+    task.total = 0;
+    task.info = null;
+    save(task);
+    count++;
+  }
+  toast('updated', { count }, true);
+}
+
 export async function chooseFolder(dir) {
   try {
     return await ipc.invoke('choose-download-dir', dir);
@@ -529,6 +577,7 @@ export function clearRecords(status) {
     if (task.status === 'failed') discard(task);
     byId.delete(task.id);
     pendingWrites.delete(task);
+    batchTasks.delete(task);
     ids.push(task.id);
     return false;
   });
