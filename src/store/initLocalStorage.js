@@ -1,3 +1,4 @@
+import { defaults as downloadDefaults } from '@/utils/downloadTasks';
 import { playlistCategories } from '@/utils/staticData';
 import shortcuts from '@/utils/shortcuts';
 
@@ -24,6 +25,7 @@ let localStorage = {
     enableUnblockNeteaseMusic: true,
     automaticallyCacheSongs: true,
     cacheLimit: 8192,
+    ...downloadDefaults,
     enableReversedMode: false,
     nyancatStyle: false,
     showLyricsTranslation: true,

@@ -154,6 +154,13 @@
         />
         {{ data.user.nickname }}{{ $t('library.sLikedSongs') }}
       </h1>
+      <ButtonTwoTone
+        v-if="isElectron"
+        icon-class="download"
+        @click.native="downloadPlaylist"
+      >
+        {{ $t('contextMenu.downloadPlaylist') }}
+      </ButtonTwoTone>
       <div class="search-box-likepage" @click="searchInPlaylist()">
         <div class="container" :class="{ active: inputFocus }">
           <svg-icon icon-class="search" />
@@ -210,6 +217,9 @@
       <div class="item" @click="searchInPlaylist()">{{
         $t('contextMenu.searchInPlaylist')
       }}</div>
+      <div v-if="isElectron" class="item" @click="downloadPlaylist">
+        {{ $t('contextMenu.downloadPlaylist') }}
+      </div>
       <div
         v-if="playlist.creator.userId === data.user.userId"
         class="item"
@@ -236,6 +246,7 @@ import {
 } from '@/api/playlist';
 import { getTrackDetail } from '@/api/track';
 import { isAccountLoggedIn } from '@/utils/auth';
+import { enqueue } from '@/utils/downloadManager';
 import nativeAlert from '@/utils/nativeAlert';
 import locale from '@/locale';
 
@@ -378,6 +389,9 @@ export default {
   },
   computed: {
     ...mapState(['player', 'data']),
+    isElectron() {
+      return process.env.IS_ELECTRON === true;
+    },
     isLikeSongsPage() {
       return this.$route.name === 'likedSongs';
     },
@@ -493,6 +507,14 @@ export default {
           this.hasMore = true;
         }
       });
+    },
+    downloadPlaylist() {
+      const loaded = new Map(this.tracks.map(track => [track.id, track]));
+      const ids = this.playlist.trackIds || [];
+      const tracks = ids.length
+        ? ids.map(item => loaded.get(item.id) || { id: item.id })
+        : this.tracks;
+      enqueue(tracks, { kind: 'playlist', name: this.playlist.name });
     },
     openMenu(e) {
       this.$refs.playlistMenu.openMenu(e);

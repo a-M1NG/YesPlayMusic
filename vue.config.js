@@ -1,3 +1,4 @@
+require('./tools/amll/ensure-core-patch.cjs')();
 const webpack = require('webpack');
 const path = require('path');
 function resolve(dir) {
@@ -149,6 +150,7 @@ module.exports = {
         copyright: 'Copyright © YesPlayMusic',
         // compression: "maximum", // 机器好的可以打开，配置压缩，开启后会让 .AppImage 格式的客户端启动缓慢
         asar: true,
+        asarUnpack: ['download-worker.js'],
         publish: [
           {
             provider: 'github',
@@ -230,6 +232,9 @@ module.exports = {
       },
       // 主线程的配置文件
       chainWebpackMainProcess: config => {
+        config
+          .entry('download-worker')
+          .add(resolve('src/electron/download-worker.js'));
         config.plugin('define').tap(args => {
           args[0]['IS_ELECTRON'] = true;
           return args;

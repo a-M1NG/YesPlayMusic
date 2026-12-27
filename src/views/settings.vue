@@ -249,6 +249,69 @@
         </div>
       </div>
 
+      <h3 v-if="isElectron" ref="downloads" class="download-heading">
+        {{ $t('settings.download') }}
+        <button v-if="hasWaiting" @click="updateWaiting">{{
+          $t('downloads.apply')
+        }}</button>
+      </h3>
+      <div v-if="isElectron" class="item">
+        <div class="left">
+          <div class="title">{{ $t('settings.downloadPath') }}</div>
+          <div class="description download-path">{{
+            downloadPathDescription
+          }}</div>
+        </div>
+        <div class="right">
+          <button
+            v-if="settings.downloadPath"
+            @click="setDownload('downloadPath', '')"
+            >{{ $t('downloads.reset') }}</button
+          >
+          <button @click="chooseDownloadPath">
+            {{ $t('settings.chooseDirectory') }}
+          </button>
+        </div>
+      </div>
+      <div v-for="field in downloadFields" :key="field.key" class="item">
+        <div class="left">
+          <div class="title">{{ $t('downloads.' + field.key) }}</div>
+          <div v-if="field.hint" class="description">{{
+            $t('downloads.' + field.hint)
+          }}</div>
+        </div>
+        <div class="right">
+          <select
+            v-if="field.options"
+            :aria-label="$t('downloads.' + field.key)"
+            :value="settings[field.key]"
+            @change="
+              setDownload(
+                field.key,
+                field.options[$event.target.selectedIndex][0]
+              )
+            "
+          >
+            <option
+              v-for="choice in field.options"
+              :key="choice[0]"
+              :value="choice[0]"
+              >{{ choice[1] }}</option
+            >
+          </select>
+          <div v-else class="toggle">
+            <input
+              :id="field.key"
+              type="checkbox"
+              :checked="settings[field.key]"
+              :aria-label="$t('downloads.' + field.key)"
+              @change="setDownload(field.key, $event.target.checked)"
+            />
+            <label :for="field.key"></label>
+          </div>
+        </div>
+      </div>
+
       <h3>{{ $t('settings.lyric') }}</h3>
       <div class="item">
         <div class="left">
@@ -1011,6 +1074,12 @@
 
 <script>
 import { mapState, mapActions } from 'vuex';
+import {
+  chooseFolder,
+  downloads,
+  canUpdateTask,
+  updateWaiting,
+} from '@/utils/downloadManager';
 import { isLooseLoggedIn, doLogout } from '@/utils/auth';
 import { auth as lastfmAuth } from '@/api/lastfm';
 import {
@@ -1037,6 +1106,7 @@ export default {
         size: '0KB',
         length: 0,
       },
+      defaultDownloadPath: '',
       allOutputDevices: [
         {
           deviceId: 'default',
@@ -1070,6 +1140,79 @@ export default {
           value: value.trim(),
         });
       },
+    },
+    downloadPathDescription() {
+      if (this.settings.downloadPath) return this.settings.downloadPath;
+      return this.$t('settings.downloadPathDefault', {
+        path: this.defaultDownloadPath,
+      });
+    },
+    hasWaiting() {
+      return downloads.tasks.some(canUpdateTask);
+    },
+    downloadFields() {
+      if (!this.isElectron) return [];
+      const label = k => this.$t('downloads.' + k);
+      const choices = keys => keys.map(k => [k, label(k)]);
+      const numbers = values => values.map(n => [n, String(n)]);
+      return [
+        {
+          key: 'downloadQuality',
+          options: [
+            ['follow', label('follow')],
+            ...['128000', '192000', '320000'].map(n => [n, n / 1000 + ' kbps']),
+            ['flac', 'FLAC'],
+            ['999000', 'Hi-Res'],
+          ],
+          hint: 'newTasks',
+        },
+        { key: 'downloadFallback' },
+        {
+          key: 'downloadTemplate',
+          options: choices(['artist', 'titleArtist', 'titleOnly', 'number']),
+          hint: 'conflicts',
+        },
+        { key: 'downloadAlbums' },
+        { key: 'downloadPlaylists' },
+        { key: 'downloadTags' },
+        this.settings.downloadTags && {
+          key: 'downloadCover',
+          options: [
+            [0, label('off')],
+            [640, '640 × 640'],
+            [1400, '1400 × 1400'],
+          ],
+        },
+        {
+          key: 'downloadLyrics',
+          options: choices([
+            'off',
+            'original',
+            'translation',
+            'roman',
+            'allLyrics',
+            'word',
+          ]),
+        },
+        this.settings.downloadTags &&
+          this.settings.downloadLyrics !== 'off' && {
+            key: 'downloadLyricsMode',
+            options: choices(['both', 'file', 'embed']),
+          },
+        { key: 'downloadConcurrency', options: numbers([1, 2, 3, 4, 5]) },
+        {
+          key: 'downloadLimit',
+          options: [
+            [0, label('unlimited')],
+            [256, '256 KB/s'],
+            [512, '512 KB/s'],
+            ...[1, 2, 5, 10, 20].map(n => [n * 1024, n + ' MB/s']),
+          ],
+        },
+        { key: 'downloadRetries', options: numbers([0, 1, 2, 3, 5]) },
+        { key: 'downloadResume' },
+        { key: 'downloadNotify' },
+      ].filter(Boolean);
     },
     isMac() {
       return /macintosh|mac os x/i.test(navigator.userAgent);
@@ -1683,7 +1826,22 @@ export default {
   },
   created() {
     this.countDBSize('tracks');
-    if (process.env.IS_ELECTRON) this.getAllOutputDevices();
+    if (process.env.IS_ELECTRON) {
+      this.getAllOutputDevices();
+      ipcRenderer
+        .invoke('get-download-default-dir')
+        .then(dir => {
+          this.defaultDownloadPath = dir;
+        })
+        .catch(() => {});
+    }
+  },
+  mounted() {
+    if (this.$route.query.section === 'downloads' && this.$refs.downloads) {
+      this.$nextTick(() =>
+        this.$refs.downloads.scrollIntoView({ block: 'start' })
+      );
+    }
   },
   activated() {
     this.countDBSize('tracks');
@@ -1691,6 +1849,14 @@ export default {
   },
   methods: {
     ...mapActions(['showToast']),
+    updateWaiting,
+    setDownload(key, value) {
+      this.$store.commit('updateSettings', { key, value });
+    },
+    async chooseDownloadPath() {
+      const dir = await chooseFolder(this.settings.downloadPath);
+      if (dir) this.setDownload('downloadPath', dir);
+    },
     getAllOutputDevices() {
       navigator.mediaDevices.enumerateDevices().then(devices => {
         this.allOutputDevices = devices.filter(device => {
@@ -1843,6 +2009,17 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+.download-heading {
+  scroll-margin-top: 90px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.download-path {
+  max-width: 420px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
 .settings-page {
   display: flex;
   justify-content: center;

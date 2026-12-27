@@ -12,6 +12,7 @@ import i18n from '@/locale';
 import '@/assets/icons';
 import '@/utils/filters';
 import './registerServiceWorker';
+import { startDownloads } from './utils/downloadManager';
 import { dailyTask } from '@/utils/common';
 import '@/assets/css/global.scss';
 import { initNativeShell } from '@/utils/nativeShell';
@@ -49,6 +50,7 @@ Vue.config.productionTip = false;
 
 NProgress.configure({ showSpinner: false, trickleSpeed: 100 });
 dailyTask();
+if (process.env.IS_ELECTRON) startDownloads();
 
 new Vue({
   i18n,

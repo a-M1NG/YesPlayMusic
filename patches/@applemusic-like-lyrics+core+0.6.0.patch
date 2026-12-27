@@ -1,8 +1,116 @@
 diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs
-index b38e570..d8eb4c8 100644
 --- a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs
 +++ b/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs
-@@ -6133,30 +6133,45 @@ function computeDotFraction(startDelay, duration, internalMs, target) {
+@@ -4822,6 +4822,8 @@
+ 		stiffness: 50
+ 	};
+ 	lyricGroupIndexMap = /* @__PURE__ */ new WeakMap();
++	// 沿用窗口宽度的断点，避免在滚动排版期间反复读取窗口几何。
++	narrowViewport = window.innerWidth <= 1024;
+ 	onPageShow = () => {
+ 		this.isPageVisible = true;
+ 		this.setCurrentTime(this.getCurrentTime(), true);
+@@ -4860,7 +4862,9 @@
+ 			const groupObj = this.lyricGroupElementMap.get(entry.target);
+ 			if (groupObj) {
+ 				const newSize = getEntrySize(entry);
++				if (!entry.target.isConnected || !newSize[0] || !this.size[0] || !this.size[1]) continue;
+ 				if (entry.target === groupObj.getElement()) {
++					if (!newSize[1]) continue;
+ 					const oldSize = this.lyricGroupSize.get(groupObj) ?? [0, 0];
+ 					if (newSize[0] !== oldSize[0] || newSize[1] !== oldSize[1]) {
+ 						this.lyricGroupSize.set(groupObj, newSize);
+@@ -5310,7 +5314,7 @@
+ 		const visual = this.visualFrame;
+ 		visual.latestIndex = snapshot.latestHighlightedIndex ?? snapshot.scrollToIndex;
+ 		visual.passedBoundary = interlude ? interlude.anchorLineIndex + 1 : snapshot.scrollToIndex;
+-		visual.isNarrowViewport = window.innerWidth <= 1024;
++		visual.isNarrowViewport = this.narrowViewport;
+ 		const activeCount = result.lineCount;
+ 		let delay = Duration.ZERO;
+ 		let baseDelay = strategy.disableStagger ? Duration.ZERO : Duration.fromSecs(.05);
+@@ -5329,6 +5333,7 @@
+ 		const isBottomFocused = focalTarget.type === "bottom";
+ 		this.bottomLine.setFocused(isBottomFocused);
+ 		this.bottomLine.setTransform(result.bottomLineY, this.resolveBlurLevel(activeCount, isBottomFocused, result.isBottomLineInViewport, snapshot), strategy.snapPosY, delay);
++		this.onLayoutInvalidated?.();
+ 	}
+ 	/**
+ 	* 推导某一行是否处于激活状态
+@@ -5533,14 +5538,19 @@
+ 	getV2;
+ 	queueParams;
+ 	queuePosition;
++	// 只有精确归位后的求解器才能休眠，延迟动作仍按原来的时钟推进。
++	atRest = true;
++	stationary = () => this.targetPosition;
++	zeroVelocity = () => 0;
+ 	constructor(currentPosition = 0) {
+ 		this.targetPosition = currentPosition;
+ 		this.currentPosition = this.targetPosition;
+-		this.currentSolver = () => this.targetPosition;
+-		this.getV = () => 0;
+-		this.getV2 = () => 0;
++		this.currentSolver = this.stationary;
++		this.getV = this.getV2 = this.zeroVelocity;
++		this.atRest = true;
+ 	}
+ 	resetSolver() {
++		this.atRest = false;
+ 		const curV = this.getV(this.currentTime);
+ 		this.currentTime = 0;
+ 		this.currentSolver = solveSpring(this.currentPosition, curV, this.targetPosition, 0, this.params);
+@@ -5548,22 +5558,31 @@
+ 		this.getV2 = getVelocity(this.getV);
+ 	}
+ 	arrived() {
++		if (this.atRest) return !this.queueParams && !this.queuePosition;
+ 		return Math.abs(this.targetPosition - this.currentPosition) < .01 && Math.abs(this.getV(this.currentTime)) < .01 && Math.abs(this.getV2(this.currentTime)) < .01 && this.queueParams === void 0 && this.queuePosition === void 0;
+ 	}
+ 	setPosition(targetPosition) {
++		// 立即定位（跳转、连续滚动）取代尚未执行的旧位置，保留独立的参数队列。
++		this.queuePosition = void 0;
+ 		this.targetPosition = targetPosition;
+ 		this.currentPosition = targetPosition;
+-		this.currentSolver = () => this.targetPosition;
+-		this.getV = () => 0;
+-		this.getV2 = () => 0;
++		this.currentSolver = this.stationary;
++		this.getV = this.getV2 = this.zeroVelocity;
++		this.atRest = true;
+ 	}
+ 	update(delta = Duration.ZERO) {
++		if (this.atRest && !this.queueParams && !this.queuePosition) return;
+ 		const dt = Duration.asSecsF64(delta);
+ 		this.currentTime += dt;
+ 		this.currentPosition = this.currentSolver(this.currentTime);
+ 		if (this.queueParams) {
+ 			this.queueParams.time -= dt;
+-			if (this.queueParams.time <= 0) this.updateParams({ ...this.queueParams });
++			if (this.queueParams.time <= 0) {
++				const params = this.queueParams;
++				this.queueParams = void 0;
++				this.params = { ...this.params, ...params };
++				this.resetSolver();
++			}
+ 		}
+ 		if (this.queuePosition) {
+ 			this.queuePosition.time -= dt;
+@@ -5574,11 +5593,12 @@
+ 	updateParams(params, delay = Duration.ZERO) {
+ 		const delaySecs = Duration.asSecsF64(delay);
+ 		if (delaySecs > 0) this.queueParams = {
+-			...this.queuePosition ?? {},
++			...this.queueParams ?? {},
+ 			...params,
+ 			time: delaySecs
+ 		};
+ 		else {
++			this.queueParams = void 0;
+ 			this.queuePosition = void 0;
+ 			this.params = {
+ 				...this.params,
+@@ -6133,29 +6153,44 @@
  //#region src/lyric-player/dom/interlude-dots.ts
  var InterludeDotsEl = class extends InterludeDotsBase {
  	element = document.createElement("div");
@@ -45,15 +153,87 @@ index b38e570..d8eb4c8 100644
 +			this.element.style.transform = `translate(${left.toFixed(2)}px, ${top.toFixed(2)}px)`;
 +			this.element.style.opacity = snapshot.opacity.toFixed(3);
  			this.lastStyle = curStyle;
- 		}
++		}
 +		if (this.lastDotsStyle !== dotsStyle) {
 +			this.dots.setAttribute("style", dotsStyle);
 +			this.lastDotsStyle = dotsStyle;
-+		}
+ 		}
  	}
  	dispose() {
- 		super.dispose();
-@@ -6592,15 +6607,12 @@ var LineBalancer = class {
+@@ -6234,8 +6269,8 @@
+ 		this.mainLine.update(delta);
+ 		this.bgLine?.update(delta);
+ 	}
+-	commitChanges() {
+-		if (!this.isInRenderRange()) return;
++	commitChanges(inRange = this.isInRenderRange()) {
++		if (!inRange) return;
+ 		if (this.isUiDirty) {
+ 			this.renderStyles();
+ 			this.isUiDirty = false;
+@@ -6288,7 +6323,7 @@
+ 	}
+ 	isInRenderRange(includeOverscan = true) {
+ 		const top = this.posY.getCurrentPosition();
+-		const index = this.lyricPlayer.currentLyricGroups.indexOf(this);
++		const index = this.lyricPlayer.lyricGroupIndexMap.get(this) ?? -1;
+ 		const height = index !== -1 ? this.lyricPlayer.getLineHeight(index) : this.lyricPlayer.defaultLineHeight;
+ 		const viewportHeight = this.lyricPlayer.size[1];
+ 		if (viewportHeight <= 0 || height <= 0) return false;
+@@ -6299,7 +6334,7 @@
+ 		if (!this.element.parentElement) {
+ 			const playerEl = this.lyricPlayer.getElement();
+ 			const groups = this.lyricPlayer.currentLyricGroups;
+-			const myIndex = groups.indexOf(this);
++			const myIndex = this.lyricPlayer.lyricGroupIndexMap.get(this) ?? -1;
+ 			let referenceNode = null;
+ 			if (myIndex !== -1) {
+ 				for (let i = myIndex + 1; i < groups.length; i++) if (groups[i].element.parentElement === playerEl) {
+@@ -6307,6 +6342,7 @@
+ 					break;
+ 				}
+ 			}
++			this.lyricPlayer.onGroupMounted?.(this.element);
+ 			playerEl.insertBefore(this.element, referenceNode);
+ 			this.lyricPlayer.resizeObserver.observe(this.element);
+ 			if (this.bgWrapper) this.lyricPlayer.resizeObserver.observe(this.bgWrapper);
+@@ -6316,6 +6352,7 @@
+ 	}
+ 	hide() {
+ 		if (this.element.parentElement) {
++			this.lyricPlayer.onGroupUnmounted?.(this.element);
+ 			this.lyricPlayer.resizeObserver.unobserve(this.element);
+ 			if (this.bgWrapper) this.lyricPlayer.resizeObserver.unobserve(this.bgWrapper);
+ 			this.element.remove();
+@@ -6327,7 +6364,7 @@
+ 	commitChanges() {
+ 		if (this.isInRenderRange()) {
+ 			this.show();
+-			super.commitChanges();
++			super.commitChanges(true);
+ 		} else this.hide();
+ 	}
+ 	onBgSizeChange(size) {
+@@ -6335,6 +6372,7 @@
+ 			this.lastBgHeight = size[1];
+ 			this.lastBgSlideYNum = -9999;
+ 			this.isUiDirty = true;
++			this.lyricPlayer.onLayoutInvalidated?.();
+ 		}
+ 	}
+ 	addBgLine(bgLine) {
+@@ -6569,9 +6607,8 @@
+ 	constructor(mainElement) {
+ 		this.mainElement = mainElement;
+ 	}
+-	balanceLineBreaks(isNonDynamic, hasSplittedWords, wordSegmenter) {
++	balanceLineBreaks(isNonDynamic, hasSplittedWords, wordSegmenter, computedStyle) {
+ 		if (this.isBalancing || !this.mainElement) return;
+-		const computedStyle = getComputedStyle(this.mainElement);
+ 		const paddingLeft = Number.parseFloat(computedStyle.paddingLeft) || 0;
+ 		const paddingRight = Number.parseFloat(computedStyle.paddingRight) || 0;
+ 		const containerWidth = this.mainElement.clientWidth - paddingLeft - paddingRight;
+@@ -6592,15 +6629,12 @@
  		adapter.resetDOM();
  		const prevWhiteSpace = this.mainElement.style.whiteSpace;
  		this.mainElement.style.whiteSpace = "nowrap";
@@ -74,7 +254,7 @@ index b38e570..d8eb4c8 100644
  		}
  		let lockAcquired = false;
  		try {
-@@ -6633,7 +6645,7 @@ var LineBalancer = class {
+@@ -6633,7 +6667,7 @@
  			this.isBalancing = false;
  		} finally {
  			this.mainElement.style.whiteSpace = prevWhiteSpace;
@@ -83,7 +263,58 @@ index b38e570..d8eb4c8 100644
  			if (lockAcquired) this.isBalancing = false;
  		}
  	}
-@@ -7421,11 +7433,13 @@ var LyricLineEl = class extends LyricLineBase {
+@@ -7072,10 +7106,12 @@
+ * 使用 CSS calc() 表达式为行内所有单词应用逐词点亮的遮罩样式
+ *
+ * 运行环境不支持 Web Animations 驱动 mask-position 时的回退方案，
+-* 依赖播放器在每帧更新 `--amll-player-time` CSS 变量来驱动遮罩移动，
+-* 因此无需外部调度任何动画
++* 主行和伴唱行独立驱动自身的遮罩。变化区间以外保持边界值，防止使整个播放器的样式失效。
+ */
+ var CalcMaskAnimator = class {
++	firstChange = Infinity;
++	lastChange = -Infinity;
++	lastClock = NaN;
+ 	words;
+ 	context;
+ 	constructor(words, context) {
+@@ -7091,6 +7127,13 @@
+ 			const totalAspectStr = `${totalAspect * 100}% 100%`;
+ 			const speed = textWidth / Math.max(Math.abs(endTime - startTime), 1);
+ 			const startPos = paddingLeft - totalWordWidth - fadeWidth / 2;
++			// 从原 clamp 的两个端点反解有效区间。保留前后渐变和 padding，
++			// 并向外取整以抵消 CSS 解析速度值时的浮点舍入。
++			if (speed > 0) {
++				const margin = (paddingLeft + fadeWidth / 2) / speed;
++				this.firstChange = Math.min(this.firstChange, Math.floor(startTime - margin) - 2);
++				this.lastChange = Math.max(this.lastChange, Math.ceil(startTime + textWidth / speed + margin) + 2);
++			}
+ 			const maskPos = `clamp(${-totalWordWidth - fadeWidth}px, ${startPos}px + (var(--amll-player-time) - ${startTime}) * ${speed}px, 0px) 0px`;
+ 			Object.assign(wordEl.style, {
+ 				maskImage,
+@@ -7103,6 +7146,13 @@
+ 				webkitMaskPosition: maskPos
+ 			});
+ 		}
++	}
++	syncPlayerTime(time) {
++		if (!this.words.length) return;
++		const value = this.firstChange === Infinity ? 0 : Math.max(this.firstChange, Math.min(this.lastChange, time));
++		if (value === this.lastClock) return;
++		this.context.lineStyle.setProperty("--amll-player-time", String(value));
++		this.lastClock = value;
+ 	}
+ 	setCurrentTime(_timeRelative, _isPlaying) {}
+ 	pause() {}
+@@ -7414,6 +7464,7 @@
+ 		return this.lyricLine;
+ 	}
+ 	show() {
++		if (this.built && (this.maskPending || !this.maskAnimator)) this.updateMaskImageSync();
+ 		if (!this.built) {
+ 			this.rebuildElement();
+ 			this.built = true;
+@@ -7421,11 +7472,13 @@
  		}
  	}
  	rebuildStyle() {
@@ -99,8 +330,569 @@ index b38e570..d8eb4c8 100644
  		}
  	}
  	rebuildElement() {
+@@ -7573,32 +7626,54 @@
+ 		}
+ 		main.appendChild(wrapperWordEl);
+ 	}
+-	onLineSizeChange(_size) {
++	onLineSizeChange() {
++		// 首次尺寸通知也要考虑字体刚刚加载的情况。复用条件由完整的测量结果决定。
+ 		this.updateMaskImageSync();
+ 	}
+ 	updateMaskImageSync() {
+-		for (const word of this.splittedWords) {
+-			const el = word.mainElement;
+-			if (el) {
+-				word.padding = Number.parseFloat(getComputedStyle(el).paddingLeft);
+-				word.width = el.clientWidth - word.padding * 2;
+-				word.height = el.clientHeight - word.padding * 2;
+-			} else {
+-				word.width = 0;
+-				word.height = 0;
+-				word.padding = 0;
+-			}
+-		}
+-		if (this.balancer && LyricLineBase.wordSegmenter) this.balancer.balanceLineBreaks(this.lyricPlayer._getIsNonDynamic(), this.splittedWords.length > 0, LyricLineBase.wordSegmenter);
++		const invalid = this.maskPending;
++		this.maskPending = true;
++		if (!this.element.isConnected) return;
++		const main = this.element.children[0];
++		const width = main.clientWidth;
++		if (!width) return;
++		const style = getComputedStyle(main);
++		const words = this.splittedWords;
++		const padding = words.length ? Number.parseFloat(getComputedStyle(words[0].mainElement).paddingLeft) : 0;
++		if (!Number.isFinite(padding)) return;
++		const fade = this.lyricPlayer.getWordFadeWidth();
++		const plain = this.lyricPlayer._getIsNonDynamic();
++		// 每行的词和时间戳在 rebuildElement 前保持不变，只有排版与渐变输入变化才需重建。
++		let changed = invalid || !this.maskAnimator || width !== this.measuredWidth || fade !== this.measuredFade || style.font !== this.measuredFont;
++		for (const word of words) {
++			const w = word.mainElement.clientWidth - padding * 2;
++			const h = word.mainElement.clientHeight - padding * 2;
++			if (w + padding * 2 <= 0 || h + padding * 2 <= 0) return;
++			if (word.width !== w || word.height !== h || word.padding !== padding) changed = true;
++			word.padding = padding;
++			word.width = w;
++			word.height = h;
++		}
++		this.maskPending = false;
++		if (!changed) return;
++		this.measuredWidth = width;
++		this.measuredFade = fade;
++		this.measuredFont = style.font;
++		if (this.balancer && LyricLineBase.wordSegmenter) {
++			this.balancer.reset();
++			this.balancer.balanceLineBreaks(plain, words.length > 0, LyricLineBase.wordSegmenter, style);
++		}
+ 		this.maskAnimator?.dispose();
+ 		const maxEndTime = Math.max(0, ...this.splittedWords.map((w) => w.endTime), this.lyricLine.endTime);
+ 		this.maskAnimator = createLineMaskAnimator(this.splittedWords, {
++			lineStyle: this.element.children[0].style,
+ 			lineStartTime: this.lyricLine.startTime,
+ 			lineEndTime: maxEndTime,
+ 			wordFadeWidth: this.lyricPlayer.getWordFadeWidth(),
+ 			supportMaskImage: this.lyricPlayer.supportMaskImage
+ 		});
+ 		this.maskAnimator.apply();
++		this.maskAnimator.syncPlayerTime?.(this.lyricPlayer.getCurrentTime());
+ 		if (this.isEnabled) {
+ 			const isPlayerRunning = this.lyricPlayer.getIsPlaying?.() ?? true;
+ 			this.enable(this.lyricPlayer.getCurrentTime(), isPlayerRunning);
+@@ -7628,6 +7703,8 @@
+ 		if (scaleMoving) this.isUiDirty = true;
+ 	}
+ 	commitChanges() {
++		// 仅挂载的行会提交。跳转、倒退和滚动重新挂载都直接采用当前媒体时间。
++		this.maskAnimator?.syncPlayerTime?.(this.lyricPlayer.getCurrentTime());
+ 		if (this.isUiDirty) {
+ 			this.rebuildStyle();
+ 			this.isUiDirty = false;
+@@ -7641,6 +7718,7 @@
+ 		this.balancer?.reset();
+ 		this.maskAnimator?.dispose();
+ 		this.maskAnimator = void 0;
++		this.element.children[0]?.style.removeProperty("--amll-player-time");
+ 		for (const realWord of this.splittedWords) {
+ 			for (const a of realWord.elementAnimations) a.cancel();
+ 			for (const sub of realWord.subElements) {
+@@ -7699,6 +7777,7 @@
+ * 尽可能贴切 Apple Music for iPad 的歌词效果设计，且做了力所能及的优化措施
+ */
+ var DomLyricPlayer = class extends LyricPlayerBase {
++	supportsFrameInvalidation = true;
+ 	abortController = new AbortController();
+ 	currentLyricGroups = [];
+ 	onResize() {
+@@ -7739,6 +7818,12 @@
+ 	constructor() {
+ 		super();
+ 		this.onResize();
++		window.addEventListener("resize", () => {
++			const narrow = window.innerWidth <= 1024;
++			if (narrow === this.narrowViewport) return;
++			this.narrowViewport = narrow;
++			this.calcLayout(LayoutReason.Resize);
++		}, { signal: this.abortController.signal });
+ 		this.element.classList.add("amll-lyric-player", "dom");
+ 		if (this.disableSpring) this.element.classList.add(lyric_player_module_default.disableSpring);
+ 		this.element.addEventListener("click", this.onMouseEventHandler, { signal: this.abortController.signal });
+@@ -7807,7 +7892,6 @@
+ 	update(delta = 0) {
+ 		const d = Duration.min(Duration.fromMillis(delta), MAX_FRAME_DELTA);
+ 		super.update(Duration.asMillis(d));
+-		if (!this.supportMaskImage) this.element.style.setProperty("--amll-player-time", `${this.getCurrentTime()}`);
+ 		if (!this.isPageVisible) return;
+ 		for (const group of this.currentLyricGroups) group.update(d);
+ 		for (const group of this.currentLyricGroups) group.commitChanges();
+diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs
+--- a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs
++++ b/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs
+@@ -4855,6 +4855,8 @@
+ 		stiffness: 50
+ 	};
+ 	lyricGroupIndexMap = /* @__PURE__ */ new WeakMap();
++	// 沿用窗口宽度的断点，避免在滚动排版期间反复读取窗口几何。
++	narrowViewport = window.innerWidth <= 1024;
+ 	onPageShow = () => {
+ 		this.isPageVisible = true;
+ 		this.setCurrentTime(this.getCurrentTime(), true);
+@@ -4893,7 +4895,9 @@
+ 			const groupObj = this.lyricGroupElementMap.get(entry.target);
+ 			if (groupObj) {
+ 				const newSize = getEntrySize(entry);
++				if (!entry.target.isConnected || !newSize[0] || !this.size[0] || !this.size[1]) continue;
+ 				if (entry.target === groupObj.getElement()) {
++					if (!newSize[1]) continue;
+ 					const oldSize = this.lyricGroupSize.get(groupObj) ?? [0, 0];
+ 					if (newSize[0] !== oldSize[0] || newSize[1] !== oldSize[1]) {
+ 						this.lyricGroupSize.set(groupObj, newSize);
+@@ -5343,7 +5347,7 @@
+ 		const visual = this.visualFrame;
+ 		visual.latestIndex = snapshot.latestHighlightedIndex ?? snapshot.scrollToIndex;
+ 		visual.passedBoundary = interlude ? interlude.anchorLineIndex + 1 : snapshot.scrollToIndex;
+-		visual.isNarrowViewport = window.innerWidth <= 1024;
++		visual.isNarrowViewport = this.narrowViewport;
+ 		const activeCount = result.lineCount;
+ 		let delay = Duration.ZERO;
+ 		let baseDelay = strategy.disableStagger ? Duration.ZERO : Duration.fromSecs(.05);
+@@ -5362,6 +5366,7 @@
+ 		const isBottomFocused = focalTarget.type === "bottom";
+ 		this.bottomLine.setFocused(isBottomFocused);
+ 		this.bottomLine.setTransform(result.bottomLineY, this.resolveBlurLevel(activeCount, isBottomFocused, result.isBottomLineInViewport, snapshot), strategy.snapPosY, delay);
++		this.onLayoutInvalidated?.();
+ 	}
+ 	/**
+ 	* 推导某一行是否处于激活状态
+@@ -5566,14 +5571,19 @@
+ 	getV2;
+ 	queueParams;
+ 	queuePosition;
++	// 只有精确归位后的求解器才能休眠，延迟动作仍按原来的时钟推进。
++	atRest = true;
++	stationary = () => this.targetPosition;
++	zeroVelocity = () => 0;
+ 	constructor(currentPosition = 0) {
+ 		this.targetPosition = currentPosition;
+ 		this.currentPosition = this.targetPosition;
+-		this.currentSolver = () => this.targetPosition;
+-		this.getV = () => 0;
+-		this.getV2 = () => 0;
++		this.currentSolver = this.stationary;
++		this.getV = this.getV2 = this.zeroVelocity;
++		this.atRest = true;
+ 	}
+ 	resetSolver() {
++		this.atRest = false;
+ 		const curV = this.getV(this.currentTime);
+ 		this.currentTime = 0;
+ 		this.currentSolver = solveSpring(this.currentPosition, curV, this.targetPosition, 0, this.params);
+@@ -5581,22 +5591,31 @@
+ 		this.getV2 = getVelocity(this.getV);
+ 	}
+ 	arrived() {
++		if (this.atRest) return !this.queueParams && !this.queuePosition;
+ 		return Math.abs(this.targetPosition - this.currentPosition) < .01 && Math.abs(this.getV(this.currentTime)) < .01 && Math.abs(this.getV2(this.currentTime)) < .01 && this.queueParams === void 0 && this.queuePosition === void 0;
+ 	}
+ 	setPosition(targetPosition) {
++		// 立即定位（跳转、连续滚动）取代尚未执行的旧位置，保留独立的参数队列。
++		this.queuePosition = void 0;
+ 		this.targetPosition = targetPosition;
+ 		this.currentPosition = targetPosition;
+-		this.currentSolver = () => this.targetPosition;
+-		this.getV = () => 0;
+-		this.getV2 = () => 0;
++		this.currentSolver = this.stationary;
++		this.getV = this.getV2 = this.zeroVelocity;
++		this.atRest = true;
+ 	}
+ 	update(delta = Duration.ZERO) {
++		if (this.atRest && !this.queueParams && !this.queuePosition) return;
+ 		const dt = Duration.asSecsF64(delta);
+ 		this.currentTime += dt;
+ 		this.currentPosition = this.currentSolver(this.currentTime);
+ 		if (this.queueParams) {
+ 			this.queueParams.time -= dt;
+-			if (this.queueParams.time <= 0) this.updateParams({ ...this.queueParams });
++			if (this.queueParams.time <= 0) {
++				const params = this.queueParams;
++				this.queueParams = void 0;
++				this.params = { ...this.params, ...params };
++				this.resetSolver();
++			}
+ 		}
+ 		if (this.queuePosition) {
+ 			this.queuePosition.time -= dt;
+@@ -5607,11 +5626,12 @@
+ 	updateParams(params, delay = Duration.ZERO) {
+ 		const delaySecs = Duration.asSecsF64(delay);
+ 		if (delaySecs > 0) this.queueParams = {
+-			...this.queuePosition ?? {},
++			...this.queueParams ?? {},
+ 			...params,
+ 			time: delaySecs
+ 		};
+ 		else {
++			this.queueParams = void 0;
+ 			this.queuePosition = void 0;
+ 			this.params = {
+ 				...this.params,
+@@ -6166,29 +6186,44 @@
+ //#region src/lyric-player/dom/interlude-dots.ts
+ var InterludeDotsEl = class extends InterludeDotsBase {
+ 	element = document.createElement("div");
++	// 缩放写在容器内部的一层元素上。圆点容器是歌词播放器根元素的直接子元素，
++	// 关闭弹簧动画时它被 `.disableSpring > *` 的 transform 过渡接管：逐帧写入的
++	// 位置需要这条 500 毫秒过渡来获得平滑位移，同一份 transform 里的缩放却会被
++	// 它拖慢，呼吸在极值附近因此先停滞再猛追，退场阶段的放大也到不了位
++	dots = document.createElement("div");
+ 	dot0 = document.createElement("span");
+ 	dot1 = document.createElement("span");
+ 	dot2 = document.createElement("span");
+ 	lastStyle = "";
++	lastDotsStyle = "";
+ 	constructor() {
+ 		super();
+ 		this.element.className = lyric_player_module_default.interludeDots;
+-		this.element.appendChild(this.dot0);
+-		this.element.appendChild(this.dot1);
+-		this.element.appendChild(this.dot2);
++		this.dots.appendChild(this.dot0);
++		this.dots.appendChild(this.dot1);
++		this.dots.appendChild(this.dot2);
++		this.element.appendChild(this.dots);
+ 		this.element.style.opacity = "0";
+ 	}
+ 	getElement() {
+ 		return this.element;
+ 	}
+ 	render(snapshot, left, top) {
+-		const curStyle = `transform:translate(${left.toFixed(2)}px, ${top.toFixed(2)}px) scale(${snapshot.scale.toFixed(4)});opacity:${snapshot.opacity.toFixed(3)}`;
++		const curStyle = `transform:translate(${left.toFixed(2)}px, ${top.toFixed(2)}px);opacity:${snapshot.opacity.toFixed(3)}`;
++		const dotsStyle = `transform:scale(${snapshot.scale.toFixed(4)})`;
+ 		this.dot0.style.opacity = snapshot.dotOpacities[0].toFixed(3);
+ 		this.dot1.style.opacity = snapshot.dotOpacities[1].toFixed(3);
+ 		this.dot2.style.opacity = snapshot.dotOpacities[2].toFixed(3);
+ 		if (this.lastStyle !== curStyle) {
+-			this.element.setAttribute("style", curStyle);
++			// 逐个属性写入：setAttribute 会连带清掉宿主写在元素上的行内过渡，
++			// 滚动期间用来摘掉位移过渡的那份列表会被每帧抹掉
++			this.element.style.transform = `translate(${left.toFixed(2)}px, ${top.toFixed(2)}px)`;
++			this.element.style.opacity = snapshot.opacity.toFixed(3);
+ 			this.lastStyle = curStyle;
++		}
++		if (this.lastDotsStyle !== dotsStyle) {
++			this.dots.setAttribute("style", dotsStyle);
++			this.lastDotsStyle = dotsStyle;
+ 		}
+ 	}
+ 	dispose() {
+@@ -6267,8 +6302,8 @@
+ 		this.mainLine.update(delta);
+ 		this.bgLine?.update(delta);
+ 	}
+-	commitChanges() {
+-		if (!this.isInRenderRange()) return;
++	commitChanges(inRange = this.isInRenderRange()) {
++		if (!inRange) return;
+ 		if (this.isUiDirty) {
+ 			this.renderStyles();
+ 			this.isUiDirty = false;
+@@ -6321,7 +6356,7 @@
+ 	}
+ 	isInRenderRange(includeOverscan = true) {
+ 		const top = this.posY.getCurrentPosition();
+-		const index = this.lyricPlayer.currentLyricGroups.indexOf(this);
++		const index = this.lyricPlayer.lyricGroupIndexMap.get(this) ?? -1;
+ 		const height = index !== -1 ? this.lyricPlayer.getLineHeight(index) : this.lyricPlayer.defaultLineHeight;
+ 		const viewportHeight = this.lyricPlayer.size[1];
+ 		if (viewportHeight <= 0 || height <= 0) return false;
+@@ -6332,7 +6367,7 @@
+ 		if (!this.element.parentElement) {
+ 			const playerEl = this.lyricPlayer.getElement();
+ 			const groups = this.lyricPlayer.currentLyricGroups;
+-			const myIndex = groups.indexOf(this);
++			const myIndex = this.lyricPlayer.lyricGroupIndexMap.get(this) ?? -1;
+ 			let referenceNode = null;
+ 			if (myIndex !== -1) {
+ 				for (let i = myIndex + 1; i < groups.length; i++) if (groups[i].element.parentElement === playerEl) {
+@@ -6340,6 +6375,7 @@
+ 					break;
+ 				}
+ 			}
++			this.lyricPlayer.onGroupMounted?.(this.element);
+ 			playerEl.insertBefore(this.element, referenceNode);
+ 			this.lyricPlayer.resizeObserver.observe(this.element);
+ 			if (this.bgWrapper) this.lyricPlayer.resizeObserver.observe(this.bgWrapper);
+@@ -6349,6 +6385,7 @@
+ 	}
+ 	hide() {
+ 		if (this.element.parentElement) {
++			this.lyricPlayer.onGroupUnmounted?.(this.element);
+ 			this.lyricPlayer.resizeObserver.unobserve(this.element);
+ 			if (this.bgWrapper) this.lyricPlayer.resizeObserver.unobserve(this.bgWrapper);
+ 			this.element.remove();
+@@ -6360,7 +6397,7 @@
+ 	commitChanges() {
+ 		if (this.isInRenderRange()) {
+ 			this.show();
+-			super.commitChanges();
++			super.commitChanges(true);
+ 		} else this.hide();
+ 	}
+ 	onBgSizeChange(size) {
+@@ -6368,6 +6405,7 @@
+ 			this.lastBgHeight = size[1];
+ 			this.lastBgSlideYNum = -9999;
+ 			this.isUiDirty = true;
++			this.lyricPlayer.onLayoutInvalidated?.();
+ 		}
+ 	}
+ 	addBgLine(bgLine) {
+@@ -6602,9 +6640,8 @@
+ 	constructor(mainElement) {
+ 		this.mainElement = mainElement;
+ 	}
+-	balanceLineBreaks(isNonDynamic, hasSplittedWords, wordSegmenter) {
++	balanceLineBreaks(isNonDynamic, hasSplittedWords, wordSegmenter, computedStyle) {
+ 		if (this.isBalancing || !this.mainElement) return;
+-		const computedStyle = getComputedStyle(this.mainElement);
+ 		const paddingLeft = Number.parseFloat(computedStyle.paddingLeft) || 0;
+ 		const paddingRight = Number.parseFloat(computedStyle.paddingRight) || 0;
+ 		const containerWidth = this.mainElement.clientWidth - paddingLeft - paddingRight;
+@@ -6625,15 +6662,12 @@
+ 		adapter.resetDOM();
+ 		const prevWhiteSpace = this.mainElement.style.whiteSpace;
+ 		this.mainElement.style.whiteSpace = "nowrap";
+-		const parentElement = this.mainElement.parentElement;
+-		let prevTransform = "";
++		// 主行自身的缩放会让量出来的宽度失真，量完再把缩放写回去
++		const prevTransform = this.mainElement.style.transform;
+ 		let transformChanged = false;
+-		if (parentElement) {
+-			prevTransform = parentElement.style.transform;
+-			if (prevTransform && prevTransform !== "none") {
+-				parentElement.style.transform = "none";
+-				transformChanged = true;
+-			}
++		if (prevTransform && prevTransform !== "none") {
++			this.mainElement.style.transform = "none";
++			transformChanged = true;
+ 		}
+ 		let lockAcquired = false;
+ 		try {
+@@ -6666,7 +6700,7 @@
+ 			this.isBalancing = false;
+ 		} finally {
+ 			this.mainElement.style.whiteSpace = prevWhiteSpace;
+-			if (transformChanged && parentElement) parentElement.style.transform = prevTransform;
++			if (transformChanged) this.mainElement.style.transform = prevTransform;
+ 			if (lockAcquired) this.isBalancing = false;
+ 		}
+ 	}
+@@ -7105,10 +7139,12 @@
+ * 使用 CSS calc() 表达式为行内所有单词应用逐词点亮的遮罩样式
+ *
+ * 运行环境不支持 Web Animations 驱动 mask-position 时的回退方案，
+-* 依赖播放器在每帧更新 `--amll-player-time` CSS 变量来驱动遮罩移动，
+-* 因此无需外部调度任何动画
++* 主行和伴唱行独立驱动自身的遮罩。变化区间以外保持边界值，防止使整个播放器的样式失效。
+ */
+ var CalcMaskAnimator = class {
++	firstChange = Infinity;
++	lastChange = -Infinity;
++	lastClock = NaN;
+ 	words;
+ 	context;
+ 	constructor(words, context) {
+@@ -7124,6 +7160,13 @@
+ 			const totalAspectStr = `${totalAspect * 100}% 100%`;
+ 			const speed = textWidth / Math.max(Math.abs(endTime - startTime), 1);
+ 			const startPos = paddingLeft - totalWordWidth - fadeWidth / 2;
++			// 从原 clamp 的两个端点反解有效区间。保留前后渐变和 padding，
++			// 并向外取整以抵消 CSS 解析速度值时的浮点舍入。
++			if (speed > 0) {
++				const margin = (paddingLeft + fadeWidth / 2) / speed;
++				this.firstChange = Math.min(this.firstChange, Math.floor(startTime - margin) - 2);
++				this.lastChange = Math.max(this.lastChange, Math.ceil(startTime + textWidth / speed + margin) + 2);
++			}
+ 			const maskPos = `clamp(${-totalWordWidth - fadeWidth}px, ${startPos}px + (var(--amll-player-time) - ${startTime}) * ${speed}px, 0px) 0px`;
+ 			Object.assign(wordEl.style, {
+ 				maskImage,
+@@ -7136,6 +7179,13 @@
+ 				webkitMaskPosition: maskPos
+ 			});
+ 		}
++	}
++	syncPlayerTime(time) {
++		if (!this.words.length) return;
++		const value = this.firstChange === Infinity ? 0 : Math.max(this.firstChange, Math.min(this.lastChange, time));
++		if (value === this.lastClock) return;
++		this.context.lineStyle.setProperty("--amll-player-time", String(value));
++		this.lastClock = value;
+ 	}
+ 	setCurrentTime(_timeRelative, _isPlaying) {}
+ 	pause() {}
+@@ -7447,6 +7497,7 @@
+ 		return this.lyricLine;
+ 	}
+ 	show() {
++		if (this.built && (this.maskPending || !this.maskAnimator)) this.updateMaskImageSync();
+ 		if (!this.built) {
+ 			this.rebuildElement();
+ 			this.built = true;
+@@ -7454,11 +7505,13 @@
+ 		}
+ 	}
+ 	rebuildStyle() {
+-		const style = this.element.style;
+ 		const currentScale = this.lineTransforms.scale.getCurrentPosition() / 100;
+ 		if (Math.abs(currentScale - this.lastScaleNum) >= 1e-4) {
+ 			this.lastScaleNum = currentScale;
+-			style.transform = `scale(${currentScale.toFixed(3)})`;
++			// 缩放只作用在主行上：整行缩放会让主行与翻译行以行中央为基点向相反
++			// 方向移动，切到当前行时主行因此看起来下掉一点；只缩放主行还能让每行
++			// 保持单个合成层，滚动与间奏动画不会被多出来的合成层拖慢
++			this.element.children[0].style.transform = `scale(${currentScale.toFixed(3)})`;
+ 		}
+ 	}
+ 	rebuildElement() {
+@@ -7606,32 +7659,54 @@
+ 		}
+ 		main.appendChild(wrapperWordEl);
+ 	}
+-	onLineSizeChange(_size) {
++	onLineSizeChange() {
++		// 首次尺寸通知也要考虑字体刚刚加载的情况。复用条件由完整的测量结果决定。
+ 		this.updateMaskImageSync();
+ 	}
+ 	updateMaskImageSync() {
+-		for (const word of this.splittedWords) {
+-			const el = word.mainElement;
+-			if (el) {
+-				word.padding = Number.parseFloat(getComputedStyle(el).paddingLeft);
+-				word.width = el.clientWidth - word.padding * 2;
+-				word.height = el.clientHeight - word.padding * 2;
+-			} else {
+-				word.width = 0;
+-				word.height = 0;
+-				word.padding = 0;
+-			}
+-		}
+-		if (this.balancer && LyricLineBase.wordSegmenter) this.balancer.balanceLineBreaks(this.lyricPlayer._getIsNonDynamic(), this.splittedWords.length > 0, LyricLineBase.wordSegmenter);
++		const invalid = this.maskPending;
++		this.maskPending = true;
++		if (!this.element.isConnected) return;
++		const main = this.element.children[0];
++		const width = main.clientWidth;
++		if (!width) return;
++		const style = getComputedStyle(main);
++		const words = this.splittedWords;
++		const padding = words.length ? Number.parseFloat(getComputedStyle(words[0].mainElement).paddingLeft) : 0;
++		if (!Number.isFinite(padding)) return;
++		const fade = this.lyricPlayer.getWordFadeWidth();
++		const plain = this.lyricPlayer._getIsNonDynamic();
++		// 每行的词和时间戳在 rebuildElement 前保持不变，只有排版与渐变输入变化才需重建。
++		let changed = invalid || !this.maskAnimator || width !== this.measuredWidth || fade !== this.measuredFade || style.font !== this.measuredFont;
++		for (const word of words) {
++			const w = word.mainElement.clientWidth - padding * 2;
++			const h = word.mainElement.clientHeight - padding * 2;
++			if (w + padding * 2 <= 0 || h + padding * 2 <= 0) return;
++			if (word.width !== w || word.height !== h || word.padding !== padding) changed = true;
++			word.padding = padding;
++			word.width = w;
++			word.height = h;
++		}
++		this.maskPending = false;
++		if (!changed) return;
++		this.measuredWidth = width;
++		this.measuredFade = fade;
++		this.measuredFont = style.font;
++		if (this.balancer && LyricLineBase.wordSegmenter) {
++			this.balancer.reset();
++			this.balancer.balanceLineBreaks(plain, words.length > 0, LyricLineBase.wordSegmenter, style);
++		}
+ 		this.maskAnimator?.dispose();
+ 		const maxEndTime = Math.max(0, ...this.splittedWords.map((w) => w.endTime), this.lyricLine.endTime);
+ 		this.maskAnimator = createLineMaskAnimator(this.splittedWords, {
++			lineStyle: this.element.children[0].style,
+ 			lineStartTime: this.lyricLine.startTime,
+ 			lineEndTime: maxEndTime,
+ 			wordFadeWidth: this.lyricPlayer.getWordFadeWidth(),
+ 			supportMaskImage: this.lyricPlayer.supportMaskImage
+ 		});
+ 		this.maskAnimator.apply();
++		this.maskAnimator.syncPlayerTime?.(this.lyricPlayer.getCurrentTime());
+ 		if (this.isEnabled) {
+ 			const isPlayerRunning = this.lyricPlayer.getIsPlaying?.() ?? true;
+ 			this.enable(this.lyricPlayer.getCurrentTime(), isPlayerRunning);
+@@ -7661,6 +7736,8 @@
+ 		if (scaleMoving) this.isUiDirty = true;
+ 	}
+ 	commitChanges() {
++		// 仅挂载的行会提交。跳转、倒退和滚动重新挂载都直接采用当前媒体时间。
++		this.maskAnimator?.syncPlayerTime?.(this.lyricPlayer.getCurrentTime());
+ 		if (this.isUiDirty) {
+ 			this.rebuildStyle();
+ 			this.isUiDirty = false;
+@@ -7674,6 +7751,7 @@
+ 		this.balancer?.reset();
+ 		this.maskAnimator?.dispose();
+ 		this.maskAnimator = void 0;
++		this.element.children[0]?.style.removeProperty("--amll-player-time");
+ 		for (const realWord of this.splittedWords) {
+ 			for (const a of realWord.elementAnimations) a.cancel();
+ 			for (const sub of realWord.subElements) {
+@@ -7732,6 +7810,7 @@
+ * 尽可能贴切 Apple Music for iPad 的歌词效果设计，且做了力所能及的优化措施
+ */
+ var DomLyricPlayer = class extends LyricPlayerBase {
++	supportsFrameInvalidation = true;
+ 	abortController = new AbortController();
+ 	currentLyricGroups = [];
+ 	onResize() {
+@@ -7772,6 +7851,12 @@
+ 	constructor() {
+ 		super();
+ 		this.onResize();
++		window.addEventListener("resize", () => {
++			const narrow = window.innerWidth <= 1024;
++			if (narrow === this.narrowViewport) return;
++			this.narrowViewport = narrow;
++			this.calcLayout(LayoutReason.Resize);
++		}, { signal: this.abortController.signal });
+ 		this.element.classList.add("amll-lyric-player", "dom");
+ 		if (this.disableSpring) this.element.classList.add(lyric_player_module_default.disableSpring);
+ 		this.element.addEventListener("click", this.onMouseEventHandler, { signal: this.abortController.signal });
+@@ -7840,7 +7925,6 @@
+ 	update(delta = 0) {
+ 		const d = Duration.min(Duration.fromMillis(delta), MAX_FRAME_DELTA);
+ 		super.update(Duration.asMillis(d));
+-		if (!this.supportMaskImage) this.element.style.setProperty("--amll-player-time", `${this.getCurrentTime()}`);
+ 		if (!this.isPageVisible) return;
+ 		for (const group of this.currentLyricGroups) group.update(d);
+ 		for (const group of this.currentLyricGroups) group.commitChanges();
 diff --git a/node_modules/@applemusic-like-lyrics/core/dist/style.css b/node_modules/@applemusic-like-lyrics/core/dist/style.css
-index a3db199..b44a5d4 100644
 --- a/node_modules/@applemusic-like-lyrics/core/dist/style.css
 +++ b/node_modules/@applemusic-like-lyrics/core/dist/style.css
 @@ -272,7 +272,14 @@

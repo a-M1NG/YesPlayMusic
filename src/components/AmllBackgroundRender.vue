@@ -26,7 +26,9 @@ export default {
       type: String,
       default: '',
     },
-    /** 是否正在播放，且歌词页面处于可见状态 */
+    /** 与播放状态分开，暂停时仍要显示新封面。 */
+    visible: { type: Boolean, default: true },
+    /** 是否正在播放 */
     playing: {
       type: Boolean,
       default: false,
@@ -48,23 +50,22 @@ export default {
     },
   },
   watch: {
-    album(album) {
-      this.applyAlbum(album);
+    album() {
+      this.applyAlbum();
     },
-    playing(playing) {
-      // 调用方传入的是播放状态与歌词页可见性的合成结果：画布被隐藏时绘制没有任何意义，
-      // 停掉帧循环可以避免无谓的 GPU 提交；重新显示时 resume() 会立即请求下一帧，
-      // 所以暂停期间不会漏掉需要重绘的内容
-      //
-      // 恢复之前必须先把渲染器的时间戳对齐到当前时刻：MeshGradientRenderer 暂停期间
-      // 帧循环直接返回，lastFrameTime 停留在暂停前的最后一帧，恢复后第一帧的
-      // frameDelta 就等于整段暂停时长，动画相位 frameTime 一次跨过整段空档，流动图案
-      // 跳到另一个角度。AMLL 的 IsolationRenderer 在 resume() 里调用 resetFrameClock()
-      // 把 lastFrameTime 与 lastTickTime 一起对齐到 performance.now()，这里照同样做法
-      // 手动对齐两个时间戳
-      if (!this.active) return;
-      if (playing) this.resumeRenderer(this.active);
-      else this.active.pause();
+    visible(visible) {
+      if (!visible) {
+        this.cancelLoad();
+        this.active?.pause();
+        this.standby?.pause();
+        this.fades.forEach(animation => animation.pause());
+        return;
+      }
+      // 等待父组件解除 display:none 后再读取画布尺寸。
+      this.$nextTick(this.showBackground);
+    },
+    playing() {
+      if (this.visible) this.syncPlayback();
     },
     hasLyric(hasLyric) {
       this.active?.setHasLyric(hasLyric);
@@ -75,38 +76,31 @@ export default {
       this.standby?.setFPS(fps);
     },
     renderScale(scale) {
+      if (!this.visible) return;
       this.active?.setRenderScale(scale);
       this.standby?.setRenderScale(scale);
     },
   },
   created() {
-    // 图形渲染器无需响应式观察，避免 Vue 遍历 WebGL 内部状态。
+    // 不让 Vue 递归观察 WebGL 实例和浏览器动画对象。
     this.active = null;
     this.standby = null;
-    // 两张画布交叉过渡的时长，单位毫秒，与画布上的 transition 保持一致
-    this.crossfadeDuration = 600;
-    // 单调递增的请求序号，用于丢弃过期的封面加载结果
+    this.activeAlbum = '';
+    this.loadingAlbum = '';
+    this.incomingAlbum = '';
     this.albumRequestToken = 0;
-    // 正在淡入的渲染器，为空表示没有进行中的过渡；收尾时以它为准，
-    // 不去读可能已被新一次换歌改动的 standby
-    this.crossfadeTarget = null;
-    // 等待上一轮过渡走完的 resolve 列表，换封面要等过渡结束后再动渲染器
-    this.crossfadeWaiters = [];
-    this.crossfadeTimer = null;
-    this.crossfadeFrame = null;
+    this.fades = [];
   },
   mounted() {
-    this.active = this.createRenderer();
-    this.applyAlbum(this.album);
+    this.showBackground();
   },
   beforeDestroy() {
-    if (this.crossfadeTimer) clearTimeout(this.crossfadeTimer);
-    if (this.crossfadeFrame) cancelAnimationFrame(this.crossfadeFrame);
-    this.crossfadeTarget = null;
-    this.crossfadeTimer = null;
-    this.crossfadeFrame = null;
-    // 等待中的换封面靠 _isDestroyed 校验退出，这里只负责让它们继续执行
-    this.flushCrossfadeWaiters();
+    this.albumRequestToken++;
+    for (const animation of this.fades) {
+      animation.onfinish = null;
+      animation.cancel();
+    }
+    this.fades = [];
     this.active?.dispose();
     this.standby?.dispose();
     this.active = null;
@@ -123,7 +117,6 @@ export default {
       element.style.left = '0';
       element.style.zIndex = '1';
       element.style.opacity = '0';
-      element.style.transition = 'opacity 0.6s ease';
       this.$refs.host.appendChild(element);
 
       renderer.setFPS(this.fps);
@@ -132,12 +125,21 @@ export default {
       renderer.pause();
       return renderer;
     },
-    /** 惰性创建备用渲染器，避免在没有换过封面时就占用第二个 WebGL 上下文 */
-    ensureStandby() {
-      if (!this.standby) this.standby = this.createRenderer();
-      return this.standby;
+    showBackground() {
+      if (!this.visible || this._isDestroyed) return;
+      if (!this.active) this.active = this.createRenderer();
+      else {
+        this.active.setRenderScale(this.renderScale);
+        this.standby?.setRenderScale(this.renderScale);
+      }
+      this.syncPlayback();
+      if (this.incomingAlbum) {
+        this.resumeRenderer(this.standby);
+        this.fades.forEach(animation => animation.play());
+      }
+      this.applyAlbum();
     },
-    /** 把暂停期间累积的时间空档抹掉，再恢复帧循环 */
+    /** 暂停时间不计入动画相位，避免恢复时图案突然跳动。 */
     resumeRenderer(renderer) {
       const gl = renderer.getRenderer();
       const now = performance.now();
@@ -145,91 +147,85 @@ export default {
       gl.lastTickTime = now;
       renderer.resume();
     },
-    /** 等到没有进行中的过渡，没有过渡时立即返回 */
-    waitForCrossfade() {
-      if (!this.crossfadeTarget) return Promise.resolve();
-      return new Promise(resolve => {
-        this.crossfadeWaiters.push(resolve);
-      });
+    syncPlayback() {
+      if (!this.active) return;
+      if (this.playing && this.activeAlbum) this.resumeRenderer(this.active);
+      else this.active.pause();
     },
-    /** 放行等待中的换封面，resolve 只是微任务，恢复执行时收尾已经同步完成 */
-    flushCrossfadeWaiters() {
-      const waiters = this.crossfadeWaiters;
-      this.crossfadeWaiters = [];
-      waiters.forEach(resolve => resolve());
+    cancelLoad() {
+      if (!this.loadingAlbum) return;
+      this.albumRequestToken++;
+      this.loadingAlbum = '';
+      // MeshGradientRenderer 会中止上一次 fetch，并让尚未完成的图像解码失效。
+      // 只操作未显示的备用画布，保留正在显示的纹理。
+      this.standby
+        .setAlbum('')
+        .catch(error => console.debug('[AMLL] cancel background', error));
     },
-    /**
-     * 切换封面。
-     *
-     * 新封面加载到备用渲染器上，加载完成之前画面一直由当前渲染器绘制旧封面；
-     * 被更晚的调用取代的加载结果由 albumRequestToken 丢弃，连点下一曲时只有
-     * 最后一次换歌会改变画面。
-     */
-    async applyAlbum(album) {
-      if (!this.active || !album) return;
-      // 过渡进行中的两张画布都处于半透明状态，此刻替换任何一张的纹理都会硬切；
-      // 等上一轮过渡走完，旧画布已经完全透明并让出角色，再换纹理就不可见
-      await this.waitForCrossfade();
-      // 等待期间可能被销毁或者又换了一次封面
-      if (this._isDestroyed) return;
-      const requestToken = ++this.albumRequestToken;
-      const incoming = this.ensureStandby();
-      // MeshGradientRenderer.setAlbum 内部已经吞掉封面拉取与解码的失败并打印错误，
-      // 但拿不到 2D 上下文或者图片尺寸为 0 时仍然会抛出，这个 Promise 因此可能变成
-      // rejected：在此记录失败，避免产生未处理的 Promise 拒绝
+    async applyAlbum() {
+      // 两层都可见时不替换纹理。过渡结束后直接读取最新的 album。
+      if (!this.visible || !this.active || this.incomingAlbum) return;
+      const album = this.album;
+      if (!album || album === this.activeAlbum) {
+        this.cancelLoad();
+        return;
+      }
+      if (this.loadingAlbum === album) return;
+      this.loadingAlbum = album;
+      const token = ++this.albumRequestToken;
+      if (!this.standby) this.standby = this.createRenderer();
+      const incoming = this.standby;
+      const gl = incoming.getRenderer();
+      const previous = gl.lastImageData;
       try {
+        // 同一渲染器再次调用 setAlbum 时会自动取消旧请求。
         await incoming.setAlbum(album);
+        if (
+          this._isDestroyed ||
+          token !== this.albumRequestToken ||
+          !this.visible ||
+          this.album !== album
+        )
+          return;
+        // core 在封面加载失败时也会完成 Promise。保留已有画面，避免显示旧纹理。
+        if (!gl.lastImageData || gl.lastImageData === previous) return;
+        this.crossfade(incoming, album);
       } catch (error) {
         console.debug('[AMLL] background album unavailable', error);
-        return;
+      } finally {
+        if (token === this.albumRequestToken) this.loadingAlbum = '';
       }
-      // 加载期间可能又换了一次封面，这一次的结果已经过期
-      if (this._isDestroyed || requestToken !== this.albumRequestToken) return;
-      this.crossfade(incoming);
     },
-    /** 承载新封面的渲染器已经就绪，把画面交叉过渡到它 */
-    crossfade(incoming) {
-      // 备用渲染器一创建就是暂停状态，而 MeshGradientRenderer 在暂停时不会绘制，
-      // 直接淡入会先淡出一块空白画布；先恢复帧循环，让它在过渡期间就画出新封面
+    crossfade(incoming, album) {
+      this.incomingAlbum = album;
+      // 可见但暂停时也让新画布完成内部纹理淡入，过渡结束后再停止绘制。
       this.resumeRenderer(incoming);
-      this.crossfadeTarget = incoming;
-      incoming.getElement().style.opacity = '1';
-      // 让浏览器先把备用画布以透明状态绘制出来，下一帧再改透明度才会产生过渡
-      this.crossfadeFrame = requestAnimationFrame(() => {
-        this.crossfadeFrame = null;
-        if (this._isDestroyed) return;
-        this.active.getElement().style.opacity = '0';
-        this.crossfadeTimer = setTimeout(() => {
-          this.crossfadeTimer = null;
-          this.finishCrossfade();
-        }, this.crossfadeDuration);
-      });
+      const fade = (renderer, opacity) => {
+        const element = renderer.getElement();
+        const start = element.style.opacity;
+        element.style.opacity = opacity;
+        return element.animate([{ opacity: start }, { opacity }], {
+          duration: 600,
+          easing: 'ease',
+        });
+      };
+      // 两层共享起点。隐藏时暂停进度，重新显示后从原有透明度继续。
+      this.fades = [fade(incoming, '1'), fade(this.active, '0')];
+      this.fades[0].onfinish = this.finishCrossfade;
     },
-    /** 过渡结束，交换两个渲染器的角色，并让新的可见画布继续绘制 */
     finishCrossfade() {
-      if (this.crossfadeTimer) clearTimeout(this.crossfadeTimer);
-      if (this.crossfadeFrame) cancelAnimationFrame(this.crossfadeFrame);
-      this.crossfadeTimer = null;
-      this.crossfadeFrame = null;
-      // 没有进行中的过渡时不要互换角色，但等待中的换封面仍然要放行
-      if (!this.crossfadeTarget) {
-        this.flushCrossfadeWaiters();
-        return;
-      }
+      if (!this.incomingAlbum || this._isDestroyed) return;
       const outgoing = this.active;
-      const incoming = this.crossfadeTarget;
-      this.crossfadeTarget = null;
-      this.active = incoming;
+      this.active = this.standby;
       this.standby = outgoing;
-      incoming.getElement().style.zIndex = '1';
-      incoming.getElement().style.opacity = '1';
+      this.activeAlbum = this.incomingAlbum;
+      this.incomingAlbum = '';
+      this.fades = [];
+      this.active.getElement().style.zIndex = '1';
       outgoing.getElement().style.zIndex = '0';
-      outgoing.getElement().style.opacity = '0';
       outgoing.pause();
-      // setAlbum 结束时渲染器处于运行状态，收尾时按当前播放状态对齐
-      if (this.playing) this.resumeRenderer(incoming);
-      else incoming.pause();
-      this.flushCrossfadeWaiters();
+      if (!this.visible || !this.playing) this.active.pause();
+      this.applyAlbum();
     },
   },
 };

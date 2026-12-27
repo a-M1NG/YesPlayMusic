@@ -48,20 +48,31 @@ module.exports = async function verifyUI() {
   const background = lyrics.$children.find(
     x => x.$options.name === 'AmllBackgroundRender'
   );
+  const instance = renderer.player;
+  const canvas = background?.active;
+  const standby = background?.standby;
+  const checkPaused = () => {
+    assert.equal(renderer.player, instance);
+    assert.equal(renderer.frameId, 0);
+    if (background) {
+      assert.equal(background.active, canvas);
+      assert.equal(background.standby, standby);
+      assert.equal(canvas.getRenderer().paused, true);
+      if (standby) assert.equal(standby.getRenderer().paused, true);
+    }
+  };
   win.minimize();
   await wait(1100);
   assert.equal(root.windowVisible, false);
-  assert.equal(document.querySelectorAll('.amll-lyric-player').length, 0);
   assert.equal(
     root.$children.find(x => x.$options.name === 'Lyrics'),
     lyrics
   );
   assert.equal(lyrics.lyric, parsedLines);
-  assert.equal(renderer.player, null);
-  if (background) assert.equal(background.background, null);
+  checkPaused();
   assert.equal(player.playing, true);
   assert.ok(player.seek() > before);
-  results.push('最小化释放渲染器但保留歌词数据，音乐播放继续');
+  results.push('最小化保留歌词及画布实例并暂停渲染，音乐继续播放');
   win.restore();
   win.show();
   win.focus();
@@ -69,31 +80,39 @@ module.exports = async function verifyUI() {
   await wait(500);
   assert.equal(root.windowVisible, true);
   assert.equal(lyrics.lyric, parsedLines);
-  assert.notEqual(lyrics.$refs.amllLyricPlayer, renderer);
-  await window.__reopenPerfLyrics();
-  store.commit('updateSettings', { key: 'lowResourceMode', value: false });
-  await wait(500);
-  assert.equal(
-    document.querySelectorAll('.amll-background-host canvas').length,
-    1
-  );
-  store.commit('updateSettings', { key: 'lowResourceMode', value: true });
-  await wait(500);
-  assert.equal(
-    document.querySelectorAll('.amll-background-host canvas').length,
-    0
-  );
-  results.push('节能模式可切换，动态背景按需创建与销毁');
+  assert.equal(lyrics.$refs.amllLyricPlayer, renderer);
+  assert.equal(renderer.player, instance);
+  assert.ok(renderer.frameId);
   store.state.showLyrics = false;
   await wait(500);
   assert.equal(store.state.enableScrolling, true);
-  assert.equal(document.querySelectorAll('.amll-lyric-player').length, 0);
-  assert.equal(
-    root.$children.find(x => x.$options.name === 'Lyrics'),
-    lyrics
-  );
   assert.equal(lyrics.lyric, parsedLines);
-  results.push('关闭歌词恢复页面滚动，保留已解析歌词并销毁渲染器');
+  assert.equal(renderer.frameId, 0);
+  assert.equal(renderer.player, instance);
+  if (background) {
+    assert.equal(background.active.getRenderer().paused, true);
+    if (background.standby)
+      assert.equal(background.standby.getRenderer().paused, true);
+  }
+  await window.__reopenPerfLyrics();
+  await wait(500);
+  assert.equal(lyrics.$refs.amllLyricPlayer, renderer);
+  assert.equal(renderer.player, instance);
+  assert.ok(renderer.frameId);
+  assert.ok(renderer.$el.querySelector('[class*=lyricLineWrapper]'));
+  results.push('关闭歌词恢复页面滚动，重开后恢复歌词行与帧循环');
+  store.commit('updateSettings', { key: 'lowResourceMode', value: false });
+  await wait(500);
+  const count = () =>
+    document.querySelectorAll('.amll-background-host canvas').length;
+  assert.equal(count(), 2);
+  store.commit('updateSettings', { key: 'lowResourceMode', value: true });
+  await wait(500);
+  assert.equal(count(), 0);
+  store.commit('updateSettings', { key: 'lowResourceMode', value: false });
+  await wait(500);
+  assert.equal(count(), 2);
+  results.push('节能模式切换可释放和重建双画布');
   player.pause();
   return results;
 };

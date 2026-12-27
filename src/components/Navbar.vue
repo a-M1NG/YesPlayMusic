@@ -46,6 +46,31 @@
             </div>
           </div>
         </div>
+        <button
+          v-if="isElectron"
+          class="download-button"
+          :class="{ selected: $route.name === 'downloads' }"
+          :title="$t('downloads.title')"
+          :aria-label="$t('downloads.title')"
+          @click="toDownloads"
+        >
+          <svg-icon icon-class="download" />
+          <template v-if="queue.remaining">
+            <svg class="ring" viewBox="0 0 32 32" aria-hidden="true">
+              <circle
+                cx="16"
+                cy="16"
+                r="14"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                pathLength="100"
+                :stroke-dasharray="queue.progress + ' 100'"
+              />
+            </svg>
+            <span>{{ queue.remaining > 99 ? '99+' : queue.remaining }}</span>
+          </template>
+        </button>
         <img
           class="avatar"
           :src="avatarUrl"
@@ -56,6 +81,10 @@
     </nav>
 
     <ContextMenu ref="userProfileMenu">
+      <div v-if="isElectron" class="item" @click="toDownloads">
+        <svg-icon icon-class="download" />
+        {{ $t('library.userProfileMenu.downloads') }}
+      </div>
       <div class="item" @click="toSettings">
         <svg-icon icon-class="settings" />
         {{ $t('library.userProfileMenu.settings') }}
@@ -78,6 +107,7 @@
 </template>
 
 <script>
+import { downloads } from '@/utils/downloadManager';
 import { mapState } from 'vuex';
 import { isLooseLoggedIn, doLogout } from '@/utils/auth';
 
@@ -100,6 +130,8 @@ export default {
   },
   data() {
     return {
+      isElectron: process.env.IS_ELECTRON === true,
+      queue: downloads,
       inputFocus: false,
       langs: ['zh-CN', 'zh-TW', 'en', 'tr'],
       keywords: '',
@@ -159,6 +191,9 @@ export default {
     },
     toSettings() {
       this.$router.push({ name: 'settings' });
+    },
+    toDownloads() {
+      this.$router.push({ name: 'downloads' });
     },
     toGitHub() {
       window.open('https://github.com/qier222/YesPlayMusic');
@@ -319,6 +354,48 @@ nav.has-custom-titlebar {
   }
 }
 
+.download-button {
+  -webkit-app-region: no-drag;
+  margin-left: 12px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  height: 32px;
+  width: 32px;
+  border-radius: 8px;
+  color: var(--color-text);
+  &:hover {
+    background: var(--color-secondary-bg-for-transparent);
+  }
+  &.selected {
+    background: var(--color-primary-bg);
+    color: var(--color-primary);
+  }
+  .svg-icon {
+    width: 18px;
+    height: 18px;
+  }
+  .ring {
+    position: absolute;
+    inset: 0;
+    transform: rotate(-90deg);
+    color: var(--color-primary);
+  }
+  span {
+    position: absolute;
+    right: -6px;
+    top: -5px;
+    border-radius: 10px;
+    background: var(--color-primary);
+    color: white;
+    font-size: 10px;
+    line-height: 15px;
+    min-width: 15px;
+    padding: 0 2px;
+    font-weight: 700;
+  }
+}
 .right-part {
   flex: 1 1 auto;
   min-width: 0;

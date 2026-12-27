@@ -204,7 +204,7 @@ export default class {
   }
   set progress(value) {
     if (this._howler) {
-      this._howler.seek(value);
+      this.seek(value, false);
       if (isCreateMpris) {
         ipcRenderer?.send('seeked', this._howler.seek());
       }
@@ -221,7 +221,7 @@ export default class {
     if (this._enabled) {
       // 恢复当前播放歌曲
       this._replaceCurrentTrack(this.currentTrackID, false).then(() => {
-        this._howler?.seek(localStorage.getItem('playerCurrentTrackTime') ?? 0);
+        this.seek(localStorage.getItem('playerCurrentTrackTime') ?? 0, false);
       }); // update audio source and init howler
       this._initMediaSession();
     }
@@ -370,7 +370,7 @@ export default class {
             // 如果 replaced 为 false，代表当前的 track 已经不是这里想要替换的track
             // 此时则不修改当前的歌曲进度
             if (replaced) {
-              this._howler?.seek(t);
+              this.seek(t, false);
               this.play();
             }
           }
@@ -498,7 +498,37 @@ export default class {
     const buffer = base642Buffer(retrieveSongInfo.url);
     return this._getAudioSourceBlobURL(buffer);
   }
+  playDownload(task) {
+    const track = {
+      id: task.trackId,
+      name: task.name,
+      dt: task.info.duration,
+      no: task.trackNo,
+      ar: (task.artists.length ? task.artists : ['Unknown']).map(name => ({
+        name,
+      })),
+      al: { id: task.albumId, name: task.album, picUrl: task.picUrl },
+      localFile: task.path,
+    };
+    if (this._currentTrack.name)
+      this._scrobble(this.currentTrack, this._howler?.seek());
+    this._isPersonalFM = false;
+    this.list = [track.id];
+    if (this.shuffle) this._shuffleTheList(track.id);
+    this.current = 0;
+    this._playlistSource = { type: 'url', id: '/downloads' };
+    this._currentTrack = track;
+    this._updateMediaSessionMetaData(track);
+    return this._replaceCurrentTrackAudio(track, true, false);
+  }
   _getAudioSource(track) {
+    if (process.env.IS_ELECTRON && track.localFile) {
+      return window
+        .require('fs')
+        .promises.readFile(track.localFile)
+        .then(bytes => this._getAudioSourceBlobURL(bytes))
+        .catch(() => null);
+    }
     return this._getAudioSourceFromCache(String(track.id))
       .then(source => {
         return source ?? this._getAudioSourceFromNetease(track);
@@ -515,7 +545,14 @@ export default class {
     if (autoplay && this._currentTrack.name) {
       this._scrobble(this.currentTrack, this._howler?.seek());
     }
-    return getTrackDetail(id).then(data => {
+    const local =
+      this.playlistSource.id === '/downloads' &&
+      this.currentTrackID === id &&
+      this.currentTrack.localFile;
+    const details = local
+      ? Promise.resolve({ songs: [this.currentTrack] })
+      : getTrackDetail(id);
+    return details.then(data => {
       const track = data.songs[0];
       this._currentTrack = track;
       this._updateMediaSessionMetaData(track);
@@ -537,18 +574,21 @@ export default class {
     ifUnplayableThen = UNPLAYABLE_CONDITION.PLAY_NEXT_TRACK
   ) {
     return this._getAudioSource(track).then(source => {
+      if (track.localFile && this.currentTrack.localFile !== track.localFile)
+        return false;
       if (source) {
         let replaced = false;
         if (track.id === this.currentTrackID) {
           this._playAudioSource(source, autoplay);
           replaced = true;
         }
-        if (isCacheNextTrack) {
+        if (isCacheNextTrack && !track.localFile) {
           this._cacheNextTrack();
         }
         return replaced;
       } else {
         store.dispatch('showToast', `无法播放 ${track.name}`);
+        if (track.localFile) return false;
         switch (ifUnplayableThen) {
           case UNPLAYABLE_CONDITION.PLAY_NEXT_TRACK:
             this._playNextTrack(this.isPersonalFM);
@@ -831,22 +871,29 @@ export default class {
   }
 
   pause() {
-    this._howler?.fade(this.volume, 0, PLAY_PAUSE_FADE_DURATION);
-
-    this._howler?.once('fade', () => {
-      this._howler?.pause();
+    const audio = this._howler;
+    if (!audio) return;
+    const finish = () => {
+      if (this._howler !== audio) return;
+      audio.pause();
       this._setPlaying(false);
       setTitle(null);
       this._pauseDiscordPresence(this._currentTrack);
-    });
+    };
+    // Howler 在两个音量相同时不会触发 fade 事件，零音量时直接暂停。
+    if (Number(this.volume) === 0) return finish();
+    audio.fade(this.volume, 0, PLAY_PAUSE_FADE_DURATION);
+    audio.once('fade', finish);
   }
   play() {
     if (this._howler?.playing()) return;
 
+    if (Number(this.volume) === 0) this._howler?.volume(0);
     this._howler?.play();
 
     this._howler?.once('play', () => {
-      this._howler?.fade(0, this.volume, PLAY_PAUSE_FADE_DURATION);
+      if (Number(this.volume) > 0)
+        this._howler?.fade(0, this.volume, PLAY_PAUSE_FADE_DURATION);
 
       // 播放时确保开启player.
       // 避免因"忘记设置"导致在播放时播放器不显示的Bug
@@ -878,8 +925,15 @@ export default class {
     if (isCreateMpris && sendMpris && time) {
       ipcRenderer?.send('seeked', time);
     }
-    if (time !== null) {
-      this._howler?.seek(time);
+    if (time !== null && this._howler) {
+      const audio = this._howler;
+      // 加载或等待开始播放时，Howler 会将跳转排队，等媒体时间实际改变后再唤醒歌词。
+      if (Number(time) >= 0)
+        audio.once('seek', () => {
+          if (this._howler === audio)
+            window.dispatchEvent(new Event('ypm-lyric-seek'));
+        });
+      audio.seek(time);
       if (this._playing)
         this._playDiscordPresence(this._currentTrack, this.seek(null, false));
     }

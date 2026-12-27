@@ -299,7 +299,7 @@ API 源代码来自 [Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryif
 
 ## 🎤 AMLL 歌词整合
 
-本仓库是 [qier222/YesPlayMusic](https://github.com/qier222/YesPlayMusic) 的分支，歌词整合的改动都落在 `master` 上，最初基于的上游提交是 `df075cc`，当前已经合入上游 `5d5fa23`。
+本仓库是 [qier222/YesPlayMusic](https://github.com/qier222/YesPlayMusic) 的分支，最初基于的上游提交是 `df075cc`，当前已经合入上游 `5d5fa23`。
 
 这次整合做的事情：
 
@@ -307,13 +307,14 @@ API 源代码来自 [Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryif
 - 歌词接口从 `/lyric` 换成 `/lyric/new`，取到逐字歌词 `yrc` 及其逐字翻译 `ytlrc`，路由注册顺序保证 `/lyric/new` 不被 `/lyric` 的前缀匹配截走
 - 修正翻译字段的读取与合并规则，翻译、音译按容差最近匹配写入主歌词行
 - 新增 AMLL 动态背景（MeshGradientRenderer），并在歌词页隐藏、暂停、无歌词时停掉对应的渲染循环
-- 接管播放器根元素上的 `--amll-player-time` 写入，降低逐帧样式重算开销
+- 主行和伴唱行分别更新逐字遮罩，常规模式下按 60 FPS 推进，暂停并静止后停止请求动画帧
 
 目录说明：
 
 | 路径 | 说明 |
 | --- | --- |
 | `applemusic-like-lyrics` | git 子模块，指向 `https://github.com/amll-dev/applemusic-like-lyrics.git`，锁定提交 `86200dea`（比 npm 上的 `core-bundle@0.6.0` 多一个性能提交 `#619`），用于查阅源码与本地构建 core；运行时使用 npm 上的 `@applemusic-like-lyrics/core` 与 `lyric` |
+| `patches/@applemusic-like-lyrics+core+0.6.0.patch` | AMLL 核心补丁。安装与构建时检查 ESM、CommonJS 和 CSS 三份文件 |
 | `tools/amll` | 测量、探针与验证脚本，用法见 [tools/amll/README.md](tools/amll/README.md) |
 | `docs/amll-integration.md` | 数据链路、组件职责、性能数据与已知限制 |
 

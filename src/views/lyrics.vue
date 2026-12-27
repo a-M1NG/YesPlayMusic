@@ -41,12 +41,12 @@
           :style="{ background: layerBackgrounds[1] }"
         ></div>
       </div>
-      <!-- 隐藏或最小化时不销毁渲染器，只靠 playing 停掉渲染循环，
-           否则恢复窗口时画布要重新初始化，会黑一下 -->
+      <!-- 隐藏暂停两张画布，暂停播放时仍允许显示新的封面。 -->
       <AmllBackgroundRender
         v-if="showAmllBackground"
         :album="bgImageUrl"
-        :playing="player.playing && active"
+        :visible="active"
+        :playing="player.playing"
         :has-lyric="!noLyric"
         :fps="Number(settings.amllBackgroundFPS) || 30"
         :render-scale="Number(settings.amllBackgroundRenderScale) || 0.5"
@@ -283,8 +283,8 @@
             <svg-icon icon-class="arrow-left" />
           </button>
           <div
-            ref="topbarCover"
             v-if="hasCoverImage"
+            ref="topbarCover"
             class="lyric-topbar-cover"
             @click.stop="returnToCover"
           >
@@ -330,12 +330,12 @@
               <!-- 关闭歌词页或切到封面面板都会把容器设成 display:none，AMLL 因此把歌词行
                    高度写成 0 并取消观察，所以要让它知道这次停用来自面板隐藏，恢复时重建 -->
               <AmllLyricPlayer
-                v-if="!noLyric"
+                v-if="!noLyric && (lyricPlayerActive || suspendedLines)"
                 ref="amllLyricPlayer"
-                :lines="lyricToShow"
+                :lines="lyricPlayerActive ? lyricToShow : suspendedLines"
                 :time-source="getPlaybackTime"
                 :playing="player.playing"
-                :disabled="!active || noLyric || !lyricPanelVisible"
+                :disabled="!lyricPlayerActive || noLyric"
                 :page-closed="pageClosed"
                 :fps="amllFps"
                 :font-size="lyricFontSizePx"
@@ -566,6 +566,7 @@ const HERO_THUMBNAIL_RADIUS = 8;
 const electron =
   process.env.IS_ELECTRON === true ? window.require('electron') : null;
 const ipcRenderer = electron?.ipcRenderer || null;
+const useTouchBar = ipcRenderer && process.platform === 'darwin';
 
 export default {
   name: 'Lyrics',
@@ -580,7 +581,7 @@ export default {
   },
   mixins: [viewport],
   props: {
-    // 隐藏时释放渲染器，组件保留当前曲目的解析结果与配色。
+    // 隐藏时保留现有实例和数据，暂停渲染。
     active: {
       type: Boolean,
       default: true,
@@ -602,8 +603,8 @@ export default {
       gradientSwapTimer: null,
       // 封面大图是否尚未就绪，用于在封面区域显示加载动画
       coverLoading: false,
-      // 加载动画等待的封面地址，图片就绪时据此判断是否可以收起
-      pendingCoverUrl: '',
+      // 隐藏期间保留上一张封面，恢复后再让图层加载当前曲目。
+      displayCover: '',
       date: this.formatTime(new Date()),
       isFullscreen: !!document.fullscreenElement,
       rightClickLyric: null,
@@ -636,14 +637,14 @@ export default {
       },
     },
     imageUrl() {
-      return this.player.currentTrack?.al?.picUrl + '?param=1024y1024';
+      return this.displayCover ? this.displayCover + '?param=1024y1024' : '';
     },
     /** 当前曲目是否有封面图，没有封面时不必显示加载动画 */
     hasCoverImage() {
-      return Boolean(this.player.currentTrack?.al?.picUrl);
+      return Boolean(this.displayCover);
     },
     bgImageUrl() {
-      return this.player.currentTrack?.al?.picUrl + '?param=512y512';
+      return this.displayCover ? this.displayCover + '?param=512y512' : '';
     },
     /**
      * 当前应当显示的渐变背景。
@@ -697,6 +698,9 @@ export default {
     /** 歌词面板是否处于显示状态，split 布局下两侧始终同时显示 */
     lyricPanelVisible() {
       return this.lyricsSplit || this.mobilePane === 'lyric';
+    },
+    lyricPlayerActive() {
+      return this.active && this.lyricPanelVisible;
     },
     /** 歌词页或歌词面板被隐藏时，AMLL 需要暂停，恢复时据此整体重建行高 */
     pageClosed() {
@@ -775,24 +779,26 @@ export default {
         this.lyricTrackID = null;
         this.lyricLoaded = false;
         this.lyricLoading = false;
-        this.coverRequestToken += 1;
-        this.coverImage = null;
-        // 两首歌共用一张封面时图层组件不会重新加载，加载动画需要记录自己等待的
-        // 地址，只有该地址就绪才收起，避免一直转下去
-        this.pendingCoverUrl = this.imageUrl;
-        this.coverLoading = this.hasCoverImage;
         this.setLyric([]);
       }
       if (this.active) {
         this.getLyric();
-        this.getCoverColor();
+        this.syncCover();
       }
     },
     active(active) {
       this.initDate();
+      // 隐藏时固定已挂载的歌词投影。新结果只保存在数据层，恢复后再创建播放器。
+      this.suspendedLines =
+        active && this.lyricPanelVisible !== false
+          ? null
+          : this.$refs.amllLyricPlayer?.lines || null;
       if (!active) return;
       this.getLyric();
-      this.getCoverColor();
+      this.syncCover();
+    },
+    'player.playing'() {
+      this.syncTouchBar();
     },
     'settings.showLyricsTime'() {
       this.initDate();
@@ -806,6 +812,12 @@ export default {
       // 指针类型变化会改变背景方案，触摸设备需要重新计算渐变色
       this.coverImage = null;
       this.getCoverColor();
+    },
+    lyricPanelVisible(visible) {
+      if (!this.active) return;
+      this.suspendedLines = visible
+        ? null
+        : this.$refs.amllLyricPlayer?.lines || null;
     },
     mobilePane(pane) {
       // 进入歌词态从隐藏控制栏开始；回到封面也要收起，避免下次进入残留
@@ -837,17 +849,12 @@ export default {
     },
   },
   created() {
-    // 播放时间记忆化的缓存字段，逐帧都会读写，放在实例上可以避开 data 的响应式追踪
-    this.playbackTimeSeconds = NaN;
-    this.playbackTimeMs = 0;
+    this.suspendedLines = null;
     this.lyricTrackID = null;
     this.lyricLoaded = false;
     this.lyricLoading = false;
     this.coverImage = null;
     this.coverRequestToken = 0;
-    // 首次进入页面时封面同样要等加载完成，加载动画等待的就是当前这首曲目的封面
-    this.pendingCoverUrl = this.imageUrl;
-    this.coverLoading = this.hasCoverImage;
     // 点击与拖动的判定状态，逐次覆盖，不需要响应式
     this.pressPoint = null;
     // 封面下滑关闭手势的起点与当前点
@@ -868,16 +875,14 @@ export default {
     this.lyricSpringRestoreTimer = 0;
     this.lyricGestureStartY = null;
     this.lyricGestureDirection = 0;
-    this.getLyric();
-    this.getCoverColor();
-    this.initDate();
-    // Touch Bar 上报用的轮询与上一次上报的行号，逐帧读取不需要响应式
     this.touchBarLyricsTimer = null;
     this.touchBarLyricIndex = -1;
-    // 歌词页没打开时 AMLL 会停掉逐帧循环，Touch Bar 需要自己的一份进度轮询
-    if (process.env.IS_ELECTRON === true) {
-      this.startTouchBarLyrics();
-    }
+    this.touchBarText = '';
+    if (useTouchBar)
+      window.addEventListener('ypm-lyric-seek', this.updateTouchBar);
+    this.getLyric();
+    this.syncCover();
+    this.initDate();
     document.addEventListener('keydown', this.handleFullscreenKey);
     document.addEventListener('fullscreenchange', this.handleFullscreenChange);
   },
@@ -896,6 +901,8 @@ export default {
       clearTimeout(this.heroSettleTimer);
       this.heroSettleTimer = 0;
     }
+    if (useTouchBar)
+      window.removeEventListener('ypm-lyric-seek', this.updateTouchBar);
     if (this.gradientSwapTimer) {
       clearTimeout(this.gradientSwapTimer);
       this.gradientSwapTimer = null;
@@ -986,17 +993,15 @@ export default {
           window.requestAnimationFrame(() => {
             window.requestAnimationFrame(() => {
               const amll = this.$refs.amllLyricPlayer;
-              if (!amll || !amll.player) {
+              if (
+                !amll?.player ||
+                !this.lyricPlayerActive ||
+                this.lyricsSplit
+              ) {
                 resolve();
                 return;
               }
-              const core = amll.player;
-              const time = amll.getCurrentTime();
-              // 暂时关闭弹簧，直接落到当前行；入场的 20 帧内不让 CSS 过渡接管位移
-              core.setEnableSpring(false);
-              core.setCurrentTime(time);
-              amll.rebuildLayout(20);
-              core.update(0);
+              amll.alignForHero(20);
               this.scheduleLyricSpringRestore();
               resolve();
             });
@@ -1012,7 +1017,8 @@ export default {
       this.lyricSpringRestoreTimer = window.setTimeout(() => {
         this.lyricSpringRestoreTimer = 0;
         const amll = this.$refs.amllLyricPlayer;
-        if (amll?.player) amll.player.setEnableSpring(this.amllEnableSpring);
+        if (amll?.player)
+          amll.setOption('setEnableSpring', this.amllEnableSpring);
       }, 700);
     },
     /**
@@ -1433,42 +1439,37 @@ export default {
       this.lyricLoaded = false;
       this.lyricLoading = true;
       // 切歌后立即清空，上一首的歌词不会因为新请求尚未返回而留在屏幕上
-      this.setLyric([]);
+      if (this.lyric.length) this.setLyric([]);
       const requestToken = ++this.lyricRequestToken;
-      // 歌词行只有在仍然属于当前曲目且没有被更晚的请求取代时才提交；
-      // 曲目标识相同的两次请求靠本次请求的序号区分，先发出的结果一律丢弃
-      const applyLyric = lyric => {
-        if (this._isDestroyed) return false;
-        if (this.currentTrack.id !== trackID) return false;
-        if (this.lyricRequestToken !== requestToken) return false;
-        this.setLyric(lyric);
+      try {
+        const userId = this.$store.state.data.user?.userId;
+        const cloud =
+          this.currentTrack.pc !== null &&
+          this.currentTrack.cd === null &&
+          userId;
+        const data = cloud
+          ? await getCloudLyric(trackID, userId)
+          : await getLyric(trackID);
+        // 转换歌词和合并翻译之前检查曲目与请求序号，避免解析已经过期的整首歌词。
+        if (
+          this._isDestroyed ||
+          this.currentTrack.id !== trackID ||
+          this.lyricRequestToken !== requestToken
+        )
+          return false;
+        const payload = cloud ? { lrc: { lyric: data?.lrc } } : data;
+        const lines =
+          payload?.lrc?.lyric || payload?.yrc?.lyric
+            ? parseNeteaseLyric(payload)
+            : [];
+        this.setLyric(
+          cloud
+            ? lines
+            : filterNeteaseLyric(lines, this.currentTrack?.ar?.[0]?.name)
+        );
         // 无歌词也是成功的解析结果，恢复窗口时不应重复请求。
         this.lyricLoaded = true;
         return this.lyric.length > 0;
-      };
-      try {
-        if (
-          this.currentTrack.pc !== null &&
-          this.currentTrack.cd === null &&
-          this.$store.state.data.user?.userId
-        ) {
-          const data = await getCloudLyric(
-            trackID,
-            this.$store.state.data.user?.userId
-          );
-          return applyLyric(
-            data?.lrc ? parseNeteaseLyric({ lrc: { lyric: data.lrc } }) : []
-          );
-        }
-        const data = await getLyric(trackID);
-        return applyLyric(
-          data?.lrc?.lyric
-            ? filterNeteaseLyric(
-                parseNeteaseLyric(data),
-                this.currentTrack?.ar[0]?.name
-              )
-            : []
-        );
       } catch (error) {
         console.debug('[lyrics] lyric request failed', error);
         return false;
@@ -1479,6 +1480,9 @@ export default {
     setLyric(lyric) {
       // 歌词只整批替换，避免 Vue 对每个音节建立响应式访问器。
       this.lyric = Object.freeze(lyric);
+      if (!this.lyricPlayerActive) this.suspendedLines = null;
+      this.touchBarLyricIndex = -1;
+      this.syncTouchBar();
       this.hasTranslation = lyric.some(line => Boolean(line.translatedLyric));
       this.hasRomanization = lyric.some(line => Boolean(line.romanLyric));
       this.lyricType =
@@ -1495,13 +1499,7 @@ export default {
     },
     /** 提供给 AMLL 播放组件的播放进度，单位为毫秒 */
     getPlaybackTime() {
-      const seconds = this.player.seek(null, false) ?? 0;
-      // AMLL 在一帧之内会多次取样，同一毫秒里 seek 的结果不会变化，
-      // 命中缓存可以省掉重复的 seek 调用与重复换算
-      if (seconds === this.playbackTimeSeconds) return this.playbackTimeMs;
-      this.playbackTimeSeconds = seconds;
-      this.playbackTimeMs = seconds * 1000;
-      return this.playbackTimeMs;
+      return (this.player.seek(null, false) ?? 0) * 1000;
     },
     onLyricLineClick({ line }) {
       // 点当前播放行回封面；其他行 seek 并开始播放，控制栏显隐状态保持不变
@@ -1551,25 +1549,47 @@ export default {
         withTranslation && translation ? `${content} ${translation}` : content
       );
     },
-    // Touch Bar 的标签只能显示一行，按播放进度取当前行并上报第一行原文；
-    // 轮询频率按人眼对整行切换的敏感度取 100ms，不跟随渲染帧率
-    startTouchBarLyrics() {
-      if (!ipcRenderer) return;
-      this.touchBarLyricsTimer = setInterval(() => {
-        const progress = this.getPlaybackTime();
-        const index = this.lyric.findIndex((line, i) => {
-          const next = this.lyric[i + 1];
-          return (
-            progress >= line.startTime &&
-            (next ? progress < next.startTime : true)
-          );
-        });
-        if (index === this.touchBarLyricIndex) return;
-        this.touchBarLyricIndex = index;
-        ipcRenderer.send('updateLyric', {
-          lyric: index < 0 ? '' : getLyricLineContent(this.lyric[index]),
-        });
-      }, 100);
+    // Touch Bar 在歌词页隐藏时仍可用。暂停时只在换歌或主动跳转后读取一次进度。
+    syncTouchBar() {
+      if (!useTouchBar) return;
+      this.updateTouchBar();
+      if (!this.player.playing || !this.lyric.length) {
+        this.stopTouchBarLyrics();
+      } else if (this.touchBarLyricsTimer === null) {
+        this.touchBarLyricsTimer = setInterval(this.updateTouchBar, 100);
+      }
+    },
+    updateTouchBar() {
+      const lines = this.lyric;
+      let index = this.touchBarLyricIndex;
+      if (!lines.length) index = -1;
+      else {
+        const time = this.getPlaybackTime();
+        // 正常播放仅检查当前行和下一行。跳转时查找最后一个起点不晚于当前时刻的行。
+        if (
+          (index >= 0 && lines[index].startTime > time) ||
+          (index + 2 < lines.length && lines[index + 2].startTime <= time)
+        ) {
+          let low = 0,
+            high = lines.length;
+          while (low < high) {
+            const middle = (low + high) >>> 1;
+            if (lines[middle].startTime <= time) low = middle + 1;
+            else high = middle;
+          }
+          index = low - 1;
+        } else if (
+          index + 1 < lines.length &&
+          lines[index + 1].startTime <= time
+        )
+          index++;
+        else if (index >= 0) return;
+      }
+      this.touchBarLyricIndex = index;
+      const text = index < 0 ? '' : getLyricLineContent(lines[index]);
+      if (text === this.touchBarText) return;
+      this.touchBarText = text;
+      ipcRenderer.send('updateLyric', { lyric: text });
     },
     stopTouchBarLyrics() {
       if (!this.touchBarLyricsTimer) return;
@@ -1585,18 +1605,38 @@ export default {
     switchShuffle() {
       this.player.switchShuffle();
     },
-    getCoverColor() {
+    syncCover() {
       if (!this.active) return;
-      if (!this.currentTrack.al?.picUrl) return;
-      const trackID = this.currentTrack.id;
-      const cover = this.currentTrack.al.picUrl + '?param=256y256';
+      const cover = this.currentTrack.al?.picUrl || '';
+      // 同专辑切歌时复用现有图片、进行中的配色请求和加载状态。
+      if (this.displayCover !== cover) {
+        this.displayCover = cover;
+        this.coverLoading = !!cover;
+        this.coverRequestToken++;
+        this.coverImage = null;
+        if (this.gradientSwapTimer) {
+          clearTimeout(this.gradientSwapTimer);
+          this.gradientSwapTimer = null;
+        }
+      }
+      this.getCoverColor();
+    },
+    getCoverColor() {
+      if (
+        !this.active ||
+        (this.settings.lyricsBackground !== true &&
+          !(this.coarsePointer && this.settings.lyricsBackground === 'amll')) ||
+        !this.displayCover
+      )
+        return;
+      const cover = this.displayCover + '?param=256y256';
       if (this.coverImage === cover) return;
       this.coverImage = cover;
       const requestToken = ++this.coverRequestToken;
       Vibrant.from(cover, { colorCount: 1 })
         .getPalette()
         .then(palette => {
-          if (this._isDestroyed || trackID !== this.currentTrack.id) return;
+          if (this._isDestroyed) return;
           if (this.coverRequestToken !== requestToken) return;
           const swatch =
             palette.DarkMuted || palette.Vibrant || palette.Muted || null;
@@ -1652,7 +1692,7 @@ export default {
     },
     /** 封面大图就绪，收起加载动画 */
     onCoverLoad(src) {
-      if (src === this.pendingCoverUrl) this.coverLoading = false;
+      if (src === this.imageUrl) this.coverLoading = false;
     },
     hasList() {
       return hasListSource();

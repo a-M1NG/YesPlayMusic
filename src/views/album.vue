@@ -134,6 +134,9 @@
           : $t('contextMenu.saveToLibrary')
       }}</div>
       <div class="item">{{ $t('contextMenu.addToPlaylist') }}</div>
+      <div v-if="isElectron" class="item" @click="downloadAlbum">
+        {{ $t('contextMenu.downloadAlbum') }}
+      </div>
       <div class="item" @click="copyUrl(album.id)">{{
         $t('contextMenu.copyUrl')
       }}</div>
@@ -153,6 +156,8 @@ import locale from '@/locale';
 import { splitSoundtrackAlbumTitle, splitAlbumTitle } from '@/utils/common';
 import NProgress from 'nprogress';
 import { isAccountLoggedIn } from '@/utils/auth';
+import { albumBatch } from '@/utils/downloadTasks';
+import { enqueue } from '@/utils/downloadManager';
 import { groupBy, toPairs, sortBy } from 'lodash';
 
 import ExplicitSymbol from '@/components/ExplicitSymbol.vue';
@@ -199,6 +204,9 @@ export default {
   },
   computed: {
     ...mapState(['player', 'data']),
+    isElectron() {
+      return process.env.IS_ELECTRON === true;
+    },
     albumTime() {
       let time = 0;
       this.tracks.map(t => (time = time + t.dt));
@@ -238,6 +246,9 @@ export default {
     ...mapActions(['playFirstTrackOnList', 'playTrackOnListByID', 'showToast']),
     playAlbumByID(id, trackID = 'first') {
       this.$store.state.player.playAlbumByID(id, trackID);
+    },
+    downloadAlbum() {
+      enqueue(this.tracks, albumBatch(this.album, this.tracks));
     },
     likeAlbum(toast = false) {
       if (!isAccountLoggedIn()) {

@@ -160,6 +160,11 @@ module.exports = [
     module: require('@neteaseapireborn/api/module/song_url'),
   },
   {
+    identifier: 'song_download_url_v1',
+    route: '/song/download/url/v1',
+    module: require('@neteaseapireborn/api/module/song_download_url_v1'),
+  },
+  {
     identifier: 'song_download_url',
     route: '/song/download/url',
     module: require('@neteaseapireborn/api/module/song_download_url'),
