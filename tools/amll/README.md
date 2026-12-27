@@ -13,10 +13,30 @@
 ## 前置条件
 
 - 仓库根已安装依赖（`node_modules/` 内需要 `ws`、`sass`、`postcss`、`vue-template-compiler`、`@applemusic-like-lyrics/lyric`）。
-- `.dev/amll/` 下的资源已经存在：`census-lyrics.json` 语料、`electron-cache/` 压缩包。`netease-tmp/` 与 `electron-profile/` 由脚本按需创建。
+- 翻译合并验证需要 `.dev/amll/census-lyrics.json`。打包时可选用 `.dev/amll/electron-cache/` 的离线安装包。
 - 测量打包版需要 Electron 13（Chromium 91）的安装包，`dist_electron/` 下的应用或 `.dev/amll/electron-cache/` 里的压缩包都可以提供。
 - 本机 Node 版本为 22。Node 22 下 webpack 4 使用的 Terser 需要 `NODE_OPTIONS=--openssl-legacy-provider`。
-- 需要播放页面的脚本都要求先有一个已经打开的调试目标（Electron 探针或打包版应用），并且该页面处于歌词页、已经登录可用状态。
+- 在线探针需要已经打开的调试目标（Electron 探针或打包版应用），并且该页面处于歌词页、已经登录可用状态。
+
+## 离线性能与画面检查
+
+使用 Node 22 和仓库依赖，在仓库根目录执行以下命令。离线窗口不需要账号、联网、歌词语料或正在运行的播放器。
+
+```sh
+mkdir -p .dev/amll/work
+export TMPDIR="$PWD/.dev/amll/work"
+node tools/amll/ensure-core-patch.cjs
+node --test tools/amll/verify-core.cjs
+node tools/amll/verify-controlled-player-time.mjs
+node tools/optimization/verify-lyrics-lifecycle.cjs
+IS_ELECTRON=true NODE_OPTIONS=--openssl-legacy-provider node_modules/.bin/vue-cli-service build --no-clean --dest .dev/amll/test-ui
+node_modules/.bin/electron tools/amll/benchmark-offline.cjs .dev/amll/test-ui 8 --capture --verify
+```
+
+- `benchmark-offline.cjs` 接收渲染进程产物目录与采样秒数，创建独立的临时用户目录，拒绝外部网络请求，加载本机封面和 300 秒静音音轨。采样 8 秒后暂停，等待 3.6 秒，再测 1.1 秒。结果保存在 `.dev/amll/benchmarks/run-*/report.json`。
+- `--capture` 在性能采样结束后执行。在播放时间 101.375 秒时，固定歌词区域背板，分别保存字号 28 和 52 的截图。对照版本应使用相同的原有视觉补丁。
+- `--verify` 针对包含本次核心补丁的构建，检查每行的时间变量与原始时钟产生的计算位置、和声、拖动归位、暂停唤醒、切换逐字开关、间奏圆点以及双画布过渡。旧版可以只运行性能采样。
+- 对照测试使用同一测试脚本依次加载各版本独立构建。保持窗口尺寸、设备像素比和全部效果一致。遮罩更新帧按每次 `player.update` 是否实际写入时间变量计数，单帧内多个歌词行写入只计一次。详细条件与各轮数据见[性能记录](../../docs/amll-integration.md#2026-12-27-离线实测)。
 
 ## 脚本一览
 
@@ -28,7 +48,7 @@
 | `cdp-eval.js` | 在页面里求值一段表达式，打印结果与本次执行期间的控制台错误 | 端口、表达式、等待毫秒 | `node tools/amll/cdp-eval.js 9333 'document.title'` | 9333 / 9555 |
 | `perf-metrics.js` | 播放期间测量帧时间、长任务、DOM 属性写入、`setProperty` 调用与主线程计数，输出 JSON | 端口、曲目 ID、秒数、弹簧、翻译、背景、歌词页可见 | `node tools/amll/perf-metrics.js 9333 2117962 10 true true false true` | 9333 / 9555 |
 | `perf-summarize.js` | 把 `perf-metrics.js` 的 JSON 压缩成一行，便于批量对比 | 从标准输入读取 JSON | `node tools/amll/perf-metrics.js 9333 2117962 10 true true false true \| node tools/amll/perf-summarize.js` | 无 |
-| `perf-ab.js` | 在真实播放中按补丁项做 A/B 测量，判断哪一项样式工作占据主线程 | 端口、曲目 ID、秒数、补丁名、弹簧、翻译 | `node tools/amll/perf-ab.js 9333 2117962 10 skip-timevar true true` | 9333 / 9555 |
+| `perf-ab.js` | 在真实播放中按补丁项做 A/B 测量，判断哪一项样式工作占据主线程 | 端口、曲目 ID、秒数、补丁名、弹簧、翻译、背景 | `node tools/amll/perf-ab.js 9333 2117962 10 skip-timevar true true` | 9333 / 9555 |
 | `probe-lyric-dom.js` | 打印歌词页的组件数据与 DOM 状态，核对翻译是否进入歌词行 | 端口 | `node tools/amll/probe-lyric-dom.js 9333` | 9333 / 9555 |
 | `probe-animations.js` | 统计页面上的词级动画并按标识分组，先设置弹簧开关再等待 2.5 秒采样 | 端口、弹簧 | `node tools/amll/probe-animations.js 9333 true` | 9333 / 9555 |
 | `probe-mask-usage.js` | 检查活动行词元素的遮罩内联样式与 `CSS.supports` 结果，确认回退路径是否在被消费 | 端口 | `node tools/amll/probe-mask-usage.js 9333` | 9333 / 9555 |
@@ -36,7 +56,7 @@
 | `probe-mask-computed.js` | 对比词元素遮罩属性的内联值与计算值，确认回退路径在 Chromium 91 上是否生效 | 端口 | `node tools/amll/probe-mask-computed.js 9333` | 9333 / 9555 |
 | `probe-mask-nan.js` | 触发一次 `rebuildLyricView`，统计遮罩渐变里是否还含 `NaN` | 端口 | `node tools/amll/probe-mask-nan.js 9333` | 9333 / 9555 |
 | `verify-translation-merge.mjs` | 读 `.dev/amll/census-lyrics.json`，核对翻译合并规则的写入行数、受影响曲目与容差窗口 | 无 | `node --experimental-default-type=module tools/amll/verify-translation-merge.mjs` | 无 |
-| `verify-controlled-player-time.mjs` | 离线验证 `src/components/AmllLyricPlayer.vue` 的时间推送节流、间奏重算、入位保护与销毁恢复，共 24 项 | 无 | `node tools/amll/verify-controlled-player-time.mjs` | 无 |
+| `verify-controlled-player-time.mjs` | 离线验证 `src/components/AmllLyricPlayer.vue` 的帧率、暂停、跳转、入位保护与滚动归位，共 22 项 | 无 | `node tools/amll/verify-controlled-player-time.mjs` | 无 |
 | `verify-runtime-effects.js` | 在运行中的页面验证逐字擦除仍在推进，以及暂停后滚动仍会重绘 | 端口、曲目 ID | `node tools/amll/verify-runtime-effects.js 9333 2117962` | 9333 / 9555 |
 
 `verify-translation-merge.mjs` 必须带 `--experimental-default-type=module` 运行：它按 ESM 加载 `src/utils/amllLyrics.js`。
@@ -56,11 +76,11 @@
 
 ## 测量注意事项
 
-- 所有播放都必须静音：探针脚本已经附加 `--mute-audio`，测量脚本还会把 `player.volume` 置零。不要把声音放出来。
+- 所有测试保持静音。在线探针使用 `--mute-audio`，播放脚本把 `player.volume` 置零。离线基准使用静音 PCM 和 `--mute-audio`，播放器内部音量固定为 0.3，使旧版也能完成淡出并实际暂停。
 - `perf-metrics.js` 会在起播后等待 2.5 秒、播放、再 `seek(45)` 跳过前奏，然后才开始采样；采样前会按参数写入 `amllEnableSpring`、`amllEnableScale`、`amllEnableBlur`、`amllHidePassedLines`、`showLyricsTranslation`、`lyricsBackground`。
-- `perf-ab.js` 每次测量前会先还原上一次的补丁与注入样式，并把模糊、缩放开关恢复为开启。可用的补丁名：`baseline`、`skip-timevar`、`cv-visible`、`no-wrapper-filter`、`no-mask-anim`、`no-blur`、`no-scale`、`pause`、`lyrics-hidden`、`no-lyrics`、`throttle2`、`throttle3`、`throttle4`。
+- `perf-ab.js` 默认启用 AMLL 背景、模糊与缩放，结束时恢复本轮临时补丁和相关设置。`no-lyrics` 在同一首曲目上清空歌词行，测完恢复。没有产生预期变化的对照会报错。可用的补丁名：`baseline`、`skip-timevar`、`cv-visible`、`no-wrapper-filter`、`no-mask-anim`、`no-blur`、`no-scale`、`pause`、`lyrics-hidden`、`no-lyrics`、`throttle2`、`throttle3`、`throttle4`。
 - `perf-summarize.js` 从标准输入接收 `perf-metrics.js` 的 JSON，两者用管道连接使用。
-- 帧时间测量必须在窗口可见且前台的情况下进行：探针脚本已附加 `--disable-backgrounding-occluded-windows`、`--disable-renderer-backgrounding`、`--disable-background-timer-throttling` 与 `--disable-features=CalculateNativeWinOcclusion`。
+- 在线探针的帧时间测量需要可见的前台窗口：探针脚本已附加 `--disable-backgrounding-occluded-windows`、`--disable-renderer-backgrounding`、`--disable-background-timer-throttling` 与 `--disable-features=CalculateNativeWinOcclusion`。
 - 一次测量只覆盖一首曲目的一段固定区间，跨补丁或跨版本对比时保持曲目、秒数、弹簧、翻译、背景与歌词页可见这几项参数一致。
 
 ## 构建 arm64 DMG
