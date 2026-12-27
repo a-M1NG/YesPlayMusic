@@ -335,9 +335,9 @@ npx vue-cli-service electron:build -p never -w    # Windows
 npx vue-cli-service electron:build -p never -l    # Linux
 ```
 
-macOS 目标要产出哪些架构由 [vue.config.js](vue.config.js) 里 `mac.target` 的 `arch` 列表决定，当前是 x64、arm64、universal 三种，命令行的 `--arm64` 这类参数只会追加、不会收窄；本地只想出一种时把那个列表改小。
+macOS 默认构建 x64、arm64 和 universal 三种安装包。只构建 Apple 芯片版本可执行 `NODE_OPTIONS=--openssl-legacy-provider yarn electron:build-mac --arm64`。指定 `--x64` 或 `--universal` 也会只生成相应目标。
 
-项目要求 Node 22.12 以上，`.nvmrc` 里锁的是 Node 22：`@applemusic-like-lyrics/core` 把测试工具 `vitest` 4 列为运行时依赖，它要求 Node 20 以上，Node 16 完成不了安装；`resolutions` 里把 `@vue/cli-shared-utils` 钉住的 `@achrinza/node-ipc` 9.2.2 提到 9.2.10，那个版本的 `engines` 只声明到 Node 17。webpack 4 的压缩环节在 Node 17 以上需要 `NODE_OPTIONS=--openssl-legacy-provider`，工作流里已经设置。electron-builder 默认从 GitHub 下载对应版本的 Electron，网络不通时可以先把压缩包放进一个本地目录，再用 `ELECTRON_CACHE=<目录>` 指过去。
+项目使用 Node 22.12 以上，`.nvmrc` 和 devenv 均指定 Node 22。`@applemusic-like-lyrics/core` 的运行时依赖包括 vitest 4，需要 Node 20 以上。`resolutions` 将 `@vue/cli-shared-utils` 间接依赖的 `@achrinza/node-ipc` 从 9.2.2 升到 9.2.10，以支持 Node 22。webpack 4 在 Node 17 以上需设置 `NODE_OPTIONS=--openssl-legacy-provider`。打包时按目标版本、平台和架构匹配 Electron。优先使用 `ELECTRON_OVERRIDE_DIST_PATH` 或 `node_modules/electron/dist` 里的运行时，然后查找指定缓存、项目的 `.dev/amll/electron-cache/` 和系统 Electron 缓存。均未匹配时才使用 electron-builder 的标准下载流程。也可以用 `ELECTRON_CACHE` 指定存放原始 ZIP 的目录。
 
 产物在 `dist_electron/`。macOS 上应用未签名，首次打开需要在 Finder 里右键选择「打开」。
 

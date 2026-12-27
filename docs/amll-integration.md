@@ -174,11 +174,11 @@ A 为 `4e28bb1` 与当时本机实际安装的原始 core。B 在同一份源码
 
 ## 构建与环境
 
-项目要求 Node 22.12 以上，`.nvmrc` 与 devenv 都用 Node 22：`@applemusic-like-lyrics/core` 把测试工具 `vitest` 4 列为运行时依赖，它要求 Node 20 以上；`resolutions` 里把 `@vue/cli-shared-utils` 钉住的 `@achrinza/node-ipc` 9.2.2 提到 9.2.10，9.2.2 的 `engines` 只声明到 Node 17。webpack 4 的压缩环节在 Node 17 以上需要 `NODE_OPTIONS=--openssl-legacy-provider`。electron-builder 默认从 GitHub 下载对应版本的 Electron，网络不通时可以先把压缩包放进任意本地目录，再用 `ELECTRON_CACHE` 指过去：
+项目使用 Node 22.12 以上，`.nvmrc` 和 devenv 均指定 Node 22。`@applemusic-like-lyrics/core` 的运行时依赖包括 vitest 4，需要 Node 20 以上。`resolutions` 将 `@vue/cli-shared-utils` 间接依赖的 `@achrinza/node-ipc` 从 9.2.2 升到 9.2.10，以支持 Node 22。webpack 4 需要设置 `NODE_OPTIONS=--openssl-legacy-provider`。构建 Apple 芯片版本时，打包器优先复用版本与架构匹配的本地 Electron 和缓存压缩包。只指定 `--arm64` 即可限制构建目标。
 
 ```sh
 yarn install
-NODE_OPTIONS=--openssl-legacy-provider npx vue-cli-service electron:build -p never -m
+NODE_OPTIONS=--openssl-legacy-provider npx vue-cli-service electron:build -p never -m --arm64
 ```
 
 产物为 `dist_electron/YesPlayMusic-mac-<版本>-arm64.dmg`。macOS 上应用未签名，首次打开需要在 Finder 里右键选择「打开」。
