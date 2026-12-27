@@ -202,12 +202,9 @@
               <span class="progress-time elapsed">{{
                 formatTrackTime(player.progress) || '0:00'
               }}</span>
-              <div
-                class="slider"
-                :class="{ 'has-progress': player.progress > 0 }"
-              >
+              <div class="slider">
                 <vue-slider
-                  v-model="player.progress"
+                  v-model="player.sliderProgress"
                   :min="0"
                   :max="player.currentTrackDuration"
                   :interval="1"
@@ -523,12 +520,9 @@
         >
           <div class="lyric-progress">
             <span>{{ formatTrackTime(player.progress) || '0:00' }}</span>
-            <div
-              class="slider"
-              :class="{ 'has-progress': player.progress > 0 }"
-            >
+            <div class="slider">
               <vue-slider
-                v-model="player.progress"
+                v-model="player.sliderProgress"
                 :min="0"
                 :max="player.currentTrackDuration"
                 :interval="1"

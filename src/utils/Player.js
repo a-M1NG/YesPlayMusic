@@ -41,6 +41,7 @@ const excludeSaveKeys = [
   '_personalFMLoading',
   '_personalFMNextLoading',
   '_progress',
+  '_changingTrack',
   'createdBlobRecords',
 ];
 
@@ -65,6 +66,7 @@ export default class {
     // 播放器状态
     this._playing = false; // 是否正在播放中
     this._progress = 0; // 当前播放歌曲的进度
+    this._changingTrack = false;
     this._enabled = false; // 是否启用Player
     this._repeatMode = 'off'; // off | on | one
     this._shuffle = false; // true | false
@@ -211,6 +213,15 @@ export default class {
       }
     }
   }
+  // 仅滑块显示受首秒和整数时长限制，播放时钟与逐字歌词继续使用实际播放时间。
+  get sliderProgress() {
+    return this.progress < 1
+      ? 0
+      : Math.min(this.progress, this.currentTrackDuration);
+  }
+  set sliderProgress(value) {
+    this.progress = value;
+  }
   get isCurrentTrackLiked() {
     return store.state.liked.songs.includes(this.currentTrack.id);
   }
@@ -221,8 +232,10 @@ export default class {
 
     if (this._enabled) {
       // 恢复当前播放歌曲
-      this._replaceCurrentTrack(this.currentTrackID, false).then(() => {
-        this.seek(localStorage.getItem('playerCurrentTrackTime') ?? 0, false);
+      const savedTime = Number(localStorage.getItem('playerCurrentTrackTime'));
+      this._replaceCurrentTrack(this.currentTrackID, false).then(replaced => {
+        if (replaced && Number.isFinite(savedTime) && savedTime > 0)
+          this.seek(savedTime, false);
       }); // update audio source and init howler
       this._initMediaSession();
     }
@@ -248,20 +261,24 @@ export default class {
       ipcRenderer?.send('updateTrayPlayState', this._playing);
     }
   }
+  _syncProgress() {
+    if (this._changingTrack || !this._howler) return;
+    const progress = this._howler.seek();
+    if (!Number.isFinite(progress) || progress === this._progress) return;
+    this._progress = progress;
+    localStorage.setItem('playerCurrentTrackTime', progress);
+    if (isCreateMpris) ipcRenderer?.send('playerCurrentTrackTime', progress);
+  }
   _setIntervals() {
-    // 同步播放进度
-    // TODO: 如果 _progress 在别的地方被改变了，
-    // 这个定时器会覆盖之前改变的值，是bug
-    setInterval(() => {
-      if (this._howler === null) return;
-      const progress = this._howler.seek();
-      if (progress === this._progress) return;
-      this._progress = progress;
-      localStorage.setItem('playerCurrentTrackTime', this._progress);
-      if (isCreateMpris) {
-        ipcRenderer?.send('playerCurrentTrackTime', this._progress);
-      }
-    }, 1000);
+    setInterval(() => this._syncProgress(), 1000);
+  }
+  _beginTrack(track, restoring = false) {
+    // 新歌资料可能比音源先到，期间不能让旧音源写回上一首的时间。
+    this._changingTrack = true;
+    this._currentTrack = track;
+    this._progress = 0;
+    if (!restoring) localStorage.setItem('playerCurrentTrackTime', 0);
+    this._updateMediaSessionMetaData(track);
   }
   _getNextTrack() {
     const next = this._reversed ? this.current - 1 : this.current + 1;
@@ -355,6 +372,7 @@ export default class {
         this._nextTrackCallback();
       },
     });
+    this._changingTrack = false;
     this._howler.on('loaderror', (_, errCode) => {
       // https://developer.mozilla.org/en-US/docs/Web/API/MediaError/code
       // code 3: MEDIA_ERR_DECODE
@@ -518,8 +536,7 @@ export default class {
     if (this.shuffle) this._shuffleTheList(track.id);
     this.current = 0;
     this._playlistSource = { type: 'url', id: '/downloads' };
-    this._currentTrack = track;
-    this._updateMediaSessionMetaData(track);
+    this._beginTrack(track);
     return this._replaceCurrentTrackAudio(track, true, false);
   }
   _getAudioSource(track) {
@@ -557,8 +574,7 @@ export default class {
       : getTrackDetail(id);
     return details.then(data => {
       const track = data.songs[0];
-      this._currentTrack = track;
-      this._updateMediaSessionMetaData(track);
+      this._beginTrack(track, !autoplay);
       return this._replaceCurrentTrackAudio(
         track,
         autoplay,
@@ -925,6 +941,7 @@ export default class {
     }
   }
   seek(time = null, sendMpris = true) {
+    if (this._changingTrack) return 0;
     if (isCreateMpris && sendMpris && time) {
       ipcRenderer?.send('seeked', time);
     }
@@ -933,10 +950,12 @@ export default class {
       // 加载或等待开始播放时，Howler 会将跳转排队，等媒体时间实际改变后再唤醒歌词。
       if (Number(time) >= 0)
         audio.once('seek', () => {
-          if (this._howler === audio)
-            window.dispatchEvent(new Event('ypm-lyric-seek'));
+          if (this._howler !== audio || this._changingTrack) return;
+          this._syncProgress();
+          window.dispatchEvent(new Event('ypm-lyric-seek'));
         });
       audio.seek(time);
+      this._syncProgress();
       if (this._playing)
         this._playDiscordPresence(this._currentTrack, this.seek(null, false));
     }

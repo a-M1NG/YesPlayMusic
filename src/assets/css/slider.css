@@ -154,15 +154,6 @@ html[data-device='tablet'] .lyrics-page .slider .vue-slider-process {
   border-radius: inherit;
 }
 
-/* 刚开始播放时让填充至少容纳一个圆形端点。零进度保持为空，拖动位置仍按时间计算。 */
-html[data-device='phone'] .lyrics-page .slider.has-progress .vue-slider-process,
-html[data-device='tablet']
-  .lyrics-page
-  .slider.has-progress
-  .vue-slider-process {
-  min-width: var(--progress-height, 4px);
-}
-
 /* 触摸结束后浏览器可能保留 hover，拖动反馈跟随组件自身的焦点状态。 */
 html[data-device='phone'] .lyrics-page .slider .vue-slider-dot-handle,
 html[data-device='tablet'] .lyrics-page .slider .vue-slider-dot-handle {
