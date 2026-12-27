@@ -869,7 +869,9 @@ test.describe('歌词页布局', () => {
     }
   });
 
-  test('平板竖屏封面随宽度放大并保持控制不重叠', async ({ page }) => {
+  test('平板竖屏 640×960 顶部安全区 40px 时，封面居中且标题、辅助按钮与进度条不重叠', async ({
+    page,
+  }) => {
     await enterFromPlaylist(page, { width: 640, height: 960 });
     await expect(page.locator('html')).toHaveAttribute('data-device', 'tablet');
     await expect(page.locator('html')).toHaveAttribute(
@@ -885,10 +887,26 @@ test.describe('歌词页布局', () => {
       'compact'
     );
     await expect(page.locator('.lyrics-page')).toHaveClass(/is-stacked/);
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      root.style.setProperty('--safe-top', '40px');
+      root.style.setProperty('--safe-bottom', '0px');
+    });
+    await expect
+      .poll(async () =>
+        Math.round(
+          (
+            await page
+              .locator('.lyrics-page .left-side .cover-container')
+              .boundingBox()
+          )?.y ?? 0
+        )
+      )
+      .toBe(72);
     await waitForTwoFrames(page);
 
     const metrics = await page
-      .locator('.lyrics-page.is-stacked .left-side')
+      .locator('.lyrics-page.tablet-portrait .left-side')
       .evaluate(panel => {
         const query = (selector: string) => {
           const element = panel.querySelector(selector);
@@ -896,14 +914,19 @@ test.describe('歌词页布局', () => {
           const rect = element.getBoundingClientRect();
           return {
             left: rect.left,
+            right: rect.right,
             top: rect.top,
             width: rect.width,
+            height: rect.height,
             bottom: rect.bottom,
           };
         };
         return {
           cover: query('.cover-container'),
           topPart: query('.controls .top-part'),
+          title: query('.controls .track-info'),
+          favorite: query('.controls .tablet-favorite'),
+          more: query('.controls .tablet-more'),
           progress: query('.controls .progress-bar'),
           elapsed: query('.progress-bar .elapsed'),
           play: query('#play'),
@@ -911,36 +934,41 @@ test.describe('歌词页布局', () => {
           viewport: { width: window.innerWidth, height: window.innerHeight },
           scrollWidth: panel.scrollWidth,
           clientWidth: panel.clientWidth,
+          overflowY: panel.scrollHeight - panel.clientHeight,
         };
       });
-
-    const tabletCover = Math.min(
-      metrics.viewport.width * 0.76,
-      metrics.viewport.height * 0.52,
-      metrics.viewport.height - 468
-    );
+    expect(Math.abs(metrics.cover.width - 460)).toBeLessThanOrEqual(1);
+    expect(Math.abs(metrics.cover.height - 460)).toBeLessThanOrEqual(1);
+    expect(Math.abs(metrics.cover.top - 72)).toBeLessThanOrEqual(1);
     expect(
-      Math.abs(metrics.cover.width - tabletCover),
-      '平板竖屏封面符合可用空间限制'
+      Math.abs(
+        (metrics.cover.left + metrics.cover.right - metrics.viewport.width) / 2
+      )
     ).toBeLessThanOrEqual(1);
+    for (const section of [metrics.topPart, metrics.progress]) {
+      expect(Math.abs(section.left - metrics.cover.left)).toBeLessThanOrEqual(
+        1
+      );
+      expect(Math.abs(section.width - metrics.cover.width)).toBeLessThanOrEqual(
+        1
+      );
+    }
+    for (const button of [metrics.favorite, metrics.more]) {
+      expect(button.width).toBeGreaterThanOrEqual(44);
+      expect(button.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(metrics.title.right).toBeLessThanOrEqual(metrics.favorite.left + 1);
+    expect(metrics.favorite.right).toBeLessThanOrEqual(metrics.more.left + 1);
+    expect(metrics.more.right).toBeLessThanOrEqual(metrics.viewport.width);
     expect(metrics.topPart.top).toBeGreaterThan(metrics.cover.bottom);
     expect(metrics.progress.top).toBeGreaterThanOrEqual(metrics.topPart.bottom);
+    expect(metrics.elapsed.bottom).toBeLessThanOrEqual(metrics.play.top);
     expect(metrics.queue.top).toBeGreaterThan(metrics.play.bottom);
     expect(metrics.queue.bottom).toBeLessThanOrEqual(metrics.viewport.height);
     expect(
-      Math.abs(metrics.topPart.width - metrics.cover.width)
+      Math.abs(metrics.viewport.height - metrics.queue.bottom - 22)
     ).toBeLessThanOrEqual(1);
-    expect(
-      Math.abs(metrics.progress.width - metrics.cover.width)
-    ).toBeLessThanOrEqual(1);
-    expect(
-      Math.abs(metrics.topPart.left - metrics.cover.left)
-    ).toBeLessThanOrEqual(1);
-    expect(metrics.elapsed.bottom).toBeLessThanOrEqual(metrics.play.top);
-    expect(
-      metrics.viewport.height - metrics.queue.bottom,
-      '平板封面页的辅助行应保持在底部视口内'
-    ).toBeLessThanOrEqual(metrics.viewport.height * 0.08);
+    expect(metrics.overflowY).toBeLessThanOrEqual(1);
     expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
   });
 });

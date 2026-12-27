@@ -369,7 +369,11 @@ test.describe('歌词页', () => {
     await prepareLyricsPage(page, 700, 900);
     await expect(page.locator('html')).toHaveAttribute('data-device', 'tablet');
     await expect(page.locator('.lyrics-page')).toHaveClass(/tablet-portrait/);
-    await page.locator('.lyrics-page .left-side .cover').click();
+    const actions = page.locator(
+      '.lyrics-page .left-side .media-controls.tablet-actions'
+    );
+    await expect(actions).toBeVisible();
+    await actions.locator('.tablet-lyrics').tap();
     await expectPane(page, 'lyric');
     await expectStackedExclusive(page, 'lyric');
 
@@ -380,6 +384,7 @@ test.describe('歌词页', () => {
     await expect(page.locator('.lyrics-page')).not.toHaveClass(/is-stacked/);
     await waitForTwoFrames(page);
     await expectSplitSidesVisible(page);
+    await expect(actions).toBeHidden();
     await expect(page.locator('.lyrics-page')).toHaveClass(/tablet-split/);
     await expect(
       page.locator('.lyrics-page .media-queue-button')
@@ -402,6 +407,11 @@ test.describe('歌词页', () => {
     await expectPane(page, 'lyric');
     await expectStackedExclusive(page, 'lyric');
     await assertNoOverflow(page);
+    await page.locator('.lyrics-page .lyric-topbar-cover').tap();
+    await expectPane(page, 'cover');
+    await expectStackedExclusive(page, 'cover');
+    await expect(actions).toBeVisible();
+    await expect(actions.locator('.tablet-mode')).toBeEnabled();
   });
 });
 

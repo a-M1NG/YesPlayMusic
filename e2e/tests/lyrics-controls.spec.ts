@@ -1155,6 +1155,105 @@ test.describe('歌词页新增交互', () => {
     });
   });
 
+  test('平板竖屏两排控制键的实际触摸范围、图标尺寸和播放模式菜单', async ({
+    page,
+  }) => {
+    await enterLyricsPage(page, { viewport: { width: 640, height: 960 } });
+    const panel = page.locator('.lyrics-page.tablet-portrait');
+    await expect(panel).toBeVisible();
+    await expect(panel).not.toHaveClass(/slide-up-enter-active/);
+    const row = panel.locator('.left-side .media-controls.tablet-actions');
+    await expect(row.locator('button:visible')).toHaveCount(6);
+    const play = row.locator('#play');
+    await expect(play).toHaveAttribute('title', '暂停');
+    await waitForTwoFrames(page);
+
+    const buttons = [
+      ['.media-previous-button', 45, 26],
+      ['#play', 32, 39],
+      ['.media-next-button', 45, 26],
+      ['.tablet-lyrics', 22, 21],
+      ['.tablet-mode', 24, 23],
+      ['.media-queue-button', 22, 17],
+    ] as const;
+    const boxes = [];
+    for (const [selector, width, height] of buttons) {
+      const button = row.locator(selector);
+      await expect(button).toBeVisible();
+      const rect = await button.boundingBox();
+      const icon = await button.locator('svg').boundingBox();
+      if (!rect || !icon) throw new Error('无法测量 ' + selector);
+      const tap = boxes.length < 3 ? 60 : 48;
+      expect(rect.width).toBeGreaterThanOrEqual(tap);
+      expect(rect.height).toBeGreaterThanOrEqual(tap);
+      expect(Math.round(icon.width)).toBe(width);
+      expect(Math.round(icon.height)).toBe(height);
+      const x = rect.x + rect.width / 2,
+        y = rect.y + rect.height / 2;
+      expect(Math.abs(icon.x + icon.width / 2 - x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(icon.y + icon.height / 2 - y)).toBeLessThanOrEqual(1);
+      boxes.push({ x, y, rect });
+    }
+    for (let i = 0; i < 3; i++) {
+      const top = boxes[i],
+        bottom = boxes[i + 3];
+      expect(Math.abs(top.x - bottom.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(top.y - boxes[1].y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(bottom.y - boxes[4].y)).toBeLessThanOrEqual(1);
+      expect(top.rect.y + top.rect.height).toBeLessThan(bottom.rect.y);
+      if (i > 0) {
+        expect(boxes[i - 1].x).toBeLessThan(top.x);
+        expect(boxes[i + 2].x).toBeLessThan(bottom.x);
+      }
+    }
+    expect(Math.abs(boxes[1].x - 320)).toBeLessThanOrEqual(1);
+    await expect.poll(() => readIconHref(play)).toContain('tablet-pause');
+    await play.tap();
+    await expect(play).toHaveAttribute('title', '播放');
+    await expect.poll(() => readIconHref(play)).toContain('tablet-play');
+    await expect
+      .poll(async () => {
+        const box = await play.locator('svg').boundingBox();
+        return box && [Math.round(box.width), Math.round(box.height)];
+      })
+      .toEqual([32, 39]);
+
+    const mode = row.locator('.tablet-mode');
+    await expect(mode).toHaveAttribute('aria-haspopup', 'menu');
+    const menu = panel.locator('.more-menu-anchor .menu:visible');
+    const labels = ['顺序播放', '循环播放', '单曲循环', '随机播放'];
+    for (const [choice, icon, active] of [
+      ['循环播放', 'repeat', true],
+      ['单曲循环', 'repeat-1', true],
+      ['顺序播放', 'repeat', false],
+      ['随机播放', 'shuffle', true],
+      ['随机播放', 'repeat', false],
+    ] as const) {
+      await mode.tap();
+      await expect(menu).toBeVisible();
+      const items = menu.locator('.item');
+      await expect(items).toHaveCount(labels.length);
+      expect(
+        (await items.allTextContents()).map(s =>
+          s.replace(/^\s*✓?\s*/, '').trim()
+        )
+      ).toEqual(labels);
+      await items.filter({ hasText: choice }).tap();
+      await expect(menu).toBeHidden();
+      await expect.poll(() => readIconHref(mode)).toBe('#icon-' + icon);
+      await expect
+        .poll(() => mode.evaluate(b => b.classList.contains('active')))
+        .toBe(active);
+      await expectPane(page, 'cover');
+    }
+    await row.locator('.tablet-lyrics').tap();
+    await expectPane(page, 'lyric');
+    await waitForHeroIdle(page);
+    await waitForVisibleLyricLine(page);
+    await expect(panel.locator('.left-side')).toBeHidden();
+    await expect(panel.locator('.right-side')).toBeVisible();
+  });
+
   test('平板横屏与低高度分栏都保留六个触摸按钮和队列入口', async ({ page }) => {
     await enterLyricsPage(page, { viewport: { width: 1024, height: 768 } });
     const html = page.locator('html');

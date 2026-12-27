@@ -11,6 +11,7 @@ const dims = [
   [568, 320],
   [844, 390],
   [600, 960],
+  [640, 960],
   [800, 600],
   [768, 1024],
   [912, 1368],
@@ -22,6 +23,131 @@ const dims = [
 const base = 'http://127.0.0.1:33291';
 fs.mkdirSync(out, { recursive: true });
 const errors = [];
+async function checkPortrait(page, name, report, width) {
+  const controls = page.locator(
+    '.lyrics-page.tablet-portrait .left-side .controls'
+  );
+  const media = controls.locator('.media-controls.tablet-actions');
+  const rects = await media.evaluate(row => {
+    const buttons = [
+      '.media-previous-button',
+      '#play',
+      '.media-next-button',
+      '.tablet-lyrics',
+      '.tablet-mode',
+      '.media-queue-button',
+    ];
+    return buttons.map(selector => {
+      const button = Array.from(row.querySelectorAll(selector)).find(
+        el => el.getBoundingClientRect().width > 0
+      );
+      if (!button) throw Error('平板竖屏缺少可见按钮 ' + selector);
+      const r = button.getBoundingClientRect();
+      const icon = Array.from(button.querySelectorAll('svg'))
+        .find(el => el.getBoundingClientRect().width > 0)
+        ?.getBoundingClientRect();
+      return {
+        selector,
+        cx: r.left + r.width / 2,
+        cy: r.top + r.height / 2,
+        width: r.width,
+        height: r.height,
+        icon: icon && [icon.width, icon.height],
+      };
+    });
+  });
+  const play = Math.min(39, Math.max(29, width * 0.05));
+  const skip = Math.min(54, Math.max(40, width * 0.07));
+  for (let i = 0; i < 3; i++) {
+    const button = rects[i];
+    assert.ok(
+      button.width >= 60 && button.height >= 60,
+      name + ' ' + button.selector + ' tap area'
+    );
+    const expected =
+      i === 1 ? [play, (play * 39) / 32] : [skip, (skip * 26) / 45];
+    assert.ok(
+      button.icon?.every((n, axis) => Math.abs(n - expected[axis]) < 0.6),
+      name + ' ' + button.selector + ' glyph ' + button.icon
+    );
+    if (name === '640x960')
+      assert.deepEqual(
+        button.icon.map(Math.round),
+        i === 1 ? [32, 39] : [45, 26]
+      );
+    const below = rects[i + 3];
+    assert.ok(Math.abs(button.cx - below.cx) <= 1, name + ' column ' + i);
+    assert.ok(
+      button.cy + button.height / 2 <= below.cy - below.height / 2,
+      name + ' row overlap'
+    );
+    for (const row of [0, 3]) {
+      const current = rects[row + i];
+      assert.ok(Math.abs(current.cy - rects[row].cy) <= 1, name + ' center y');
+      if (i > 0) assert.ok(current.cx > rects[row + i - 1].cx, name + ' order');
+    }
+  }
+  assert.equal(
+    await controls.locator('.tablet-favorite').isVisible(),
+    true,
+    name + ' favorite'
+  );
+  assert.equal(
+    await controls.locator('.tablet-more').isVisible(),
+    true,
+    name + ' more'
+  );
+  if (name === '640x960') {
+    const expected = [90, 72, 460, 460];
+    report.art.forEach((value, i) =>
+      assert.ok(
+        Math.abs(value - expected[i]) <= 1,
+        name + ' cover ' + report.art
+      )
+    );
+    // 本地样本没有音源。切换显示状态检验暂停图标，随后回到静止状态。
+    const pause = await page.evaluate(async () => {
+      const { p, app } = window.fixture;
+      p._playing = true;
+      await app.$nextTick();
+      const svg = document.querySelector('.tablet-actions #play svg');
+      const rect = svg.getBoundingClientRect();
+      const use = svg.querySelector('use');
+      const href = use.getAttribute('xlink:href') || use.getAttribute('href');
+      p._playing = false;
+      await app.$nextTick();
+      return [href, Math.round(rect.width), Math.round(rect.height)];
+    });
+    assert.deepEqual(pause, ['#icon-tablet-pause', 32, 39]);
+    const menu = page.locator('.lyrics-page .more-menu-anchor .menu:visible');
+    const mode = media.locator('.tablet-mode');
+    for (const [label, repeat, shuffle] of [
+      ['循环播放', 'on', false],
+      ['单曲循环', 'one', false],
+      ['顺序播放', 'off', false],
+      ['随机播放', 'off', true],
+      ['随机播放', 'off', false],
+    ]) {
+      await mode.tap();
+      await menu.waitFor({ state: 'visible', timeout: 2500 });
+      assert.deepEqual(
+        (await menu.locator('.item').allTextContents()).map(s =>
+          s.replace(/^\s*✓?\s*/, '').trim()
+        ),
+        ['顺序播放', '循环播放', '单曲循环', '随机播放']
+      );
+      await menu.locator('.item').filter({ hasText: label }).tap();
+      await menu.waitFor({ state: 'hidden', timeout: 2500 });
+      const state = await page.evaluate(() => [
+        window.fixture.p.repeatMode,
+        window.fixture.p.shuffle,
+        window.fixture.lyrics.mobilePane,
+      ]);
+      assert.deepEqual(state, [repeat, shuffle, 'cover'], name + ' ' + label);
+    }
+  }
+}
+
 async function run() {
   assert.ok(
     fs.existsSync(path.join(site, 'index.html')),
@@ -91,15 +217,19 @@ async function run() {
         null,
         { timeout: 6000 }
       );
+      const insets =
+        width === 640 && height === 960
+          ? { top: 40, bottom: 0 }
+          : { top: 26, bottom: 22 };
       await page.evaluate(
-        async ({ base, desktop }) => {
+        async ({ base, desktop, insets }) => {
           const app = document.querySelector('#app').__vue__,
             store = app.$store,
             p = store.state.player;
           const root = document.documentElement;
           if (!desktop) {
-            root.style.setProperty('--safe-top', '26px');
-            root.style.setProperty('--safe-bottom', '22px');
+            root.style.setProperty('--safe-top', insets.top + 'px');
+            root.style.setProperty('--safe-bottom', insets.bottom + 'px');
             if (innerWidth > innerHeight && innerHeight < 550) {
               root.style.setProperty('--safe-left', '36px');
               root.style.setProperty('--safe-right', '24px');
@@ -145,7 +275,7 @@ async function run() {
           window.fixture = { app, lyrics, p, store, lines };
           await document.fonts.ready;
         },
-        { base, desktop }
+        { base, desktop, insets }
       );
       await page.waitForTimeout(1100);
 
@@ -162,7 +292,7 @@ async function run() {
           .filter(x => x.offsetWidth)
           .map(b => [
             b.className,
-            b.title,
+            b.title || b.getAttribute('aria-label'),
             rect(b),
             rect(b.querySelector('svg:not([style*="display: none"])')),
           ]);
@@ -196,19 +326,23 @@ async function run() {
       assert.equal(report.buttons.length, 6, name + ' button count');
       for (const [, title, [x, y, w, h]] of report.buttons) {
         assert.ok(
-          x >= 0 && y >= 26 && x + w <= width + 1 && y + h <= height - 21,
+          x >= 0 &&
+            y >= insets.top &&
+            x + w <= width + 1 &&
+            y + h <= height - insets.bottom + 1,
           name + ' invisible ' + title
         );
         assert.ok(w >= 48 && h >= 48, name + ' target ' + title);
       }
       const play = report.buttons.find(b => b[1] === '播放');
-      assert.ok(play[3][2] >= 38, name + ' play glyph');
+      if (tablet && !split) await checkPortrait(page, name, report, width);
+      else assert.ok(play[3][2] >= 38, name + ' play glyph');
       const [x, y, w, h] = report.art;
       assert.ok(
         x >= 0 &&
           x + w <= width + 1 &&
-          y >= 26 &&
-          y + h <= height - 22 &&
+          y >= insets.top &&
+          y + h <= height - insets.bottom &&
           w === h,
         name + ' cover'
       );
@@ -227,7 +361,7 @@ async function run() {
         play[2][2],
         play[3][2]
       );
-      if (width === 390 || width === 912) {
+      if (width === 390 || width === 912 || width === 640) {
         const checkLayout = async mode =>
           page.waitForFunction(
             value => document.documentElement.dataset.lyrics === value,
@@ -244,7 +378,13 @@ async function run() {
           );
           await page.waitForTimeout(220);
         };
-        await page.locator('.lyrics-page .left-side .cover-container').tap();
+        await page
+          .locator(
+            width === 640
+              ? '.lyrics-page .tablet-actions .tablet-lyrics'
+              : '.lyrics-page .left-side .cover-container'
+          )
+          .tap();
         await page.waitForFunction(
           () =>
             window.fixture.lyrics.mobilePane === 'lyric' &&
