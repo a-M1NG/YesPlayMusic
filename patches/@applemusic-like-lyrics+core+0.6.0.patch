@@ -1,7 +1,104 @@
 diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs
 --- a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs
 +++ b/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs
-@@ -6133,29 +6133,44 @@
+@@ -4822,6 +4822,8 @@
+ 		stiffness: 50
+ 	};
+ 	lyricGroupIndexMap = /* @__PURE__ */ new WeakMap();
++	// 沿用窗口宽度的断点，避免在滚动排版期间反复读取窗口几何。
++	narrowViewport = window.innerWidth <= 1024;
+ 	onPageShow = () => {
+ 		this.isPageVisible = true;
+ 		this.setCurrentTime(this.getCurrentTime(), true);
+@@ -5310,7 +5312,7 @@
+ 		const visual = this.visualFrame;
+ 		visual.latestIndex = snapshot.latestHighlightedIndex ?? snapshot.scrollToIndex;
+ 		visual.passedBoundary = interlude ? interlude.anchorLineIndex + 1 : snapshot.scrollToIndex;
+-		visual.isNarrowViewport = window.innerWidth <= 1024;
++		visual.isNarrowViewport = this.narrowViewport;
+ 		const activeCount = result.lineCount;
+ 		let delay = Duration.ZERO;
+ 		let baseDelay = strategy.disableStagger ? Duration.ZERO : Duration.fromSecs(.05);
+@@ -5329,6 +5331,7 @@
+ 		const isBottomFocused = focalTarget.type === "bottom";
+ 		this.bottomLine.setFocused(isBottomFocused);
+ 		this.bottomLine.setTransform(result.bottomLineY, this.resolveBlurLevel(activeCount, isBottomFocused, result.isBottomLineInViewport, snapshot), strategy.snapPosY, delay);
++		this.onLayoutInvalidated?.();
+ 	}
+ 	/**
+ 	* 推导某一行是否处于激活状态
+@@ -5533,14 +5536,19 @@
+ 	getV2;
+ 	queueParams;
+ 	queuePosition;
++	// 只有精确归位后的求解器才能休眠，延迟动作仍按原来的时钟推进。
++	atRest = true;
++	stationary = () => this.targetPosition;
++	zeroVelocity = () => 0;
+ 	constructor(currentPosition = 0) {
+ 		this.targetPosition = currentPosition;
+ 		this.currentPosition = this.targetPosition;
+-		this.currentSolver = () => this.targetPosition;
+-		this.getV = () => 0;
+-		this.getV2 = () => 0;
++		this.currentSolver = this.stationary;
++		this.getV = this.getV2 = this.zeroVelocity;
++		this.atRest = true;
+ 	}
+ 	resetSolver() {
++		this.atRest = false;
+ 		const curV = this.getV(this.currentTime);
+ 		this.currentTime = 0;
+ 		this.currentSolver = solveSpring(this.currentPosition, curV, this.targetPosition, 0, this.params);
+@@ -5548,22 +5556,29 @@
+ 		this.getV2 = getVelocity(this.getV);
+ 	}
+ 	arrived() {
++		if (this.atRest) return !this.queueParams && !this.queuePosition;
+ 		return Math.abs(this.targetPosition - this.currentPosition) < .01 && Math.abs(this.getV(this.currentTime)) < .01 && Math.abs(this.getV2(this.currentTime)) < .01 && this.queueParams === void 0 && this.queuePosition === void 0;
+ 	}
+ 	setPosition(targetPosition) {
+ 		this.targetPosition = targetPosition;
+ 		this.currentPosition = targetPosition;
+-		this.currentSolver = () => this.targetPosition;
+-		this.getV = () => 0;
+-		this.getV2 = () => 0;
++		this.currentSolver = this.stationary;
++		this.getV = this.getV2 = this.zeroVelocity;
++		this.atRest = true;
+ 	}
+ 	update(delta = Duration.ZERO) {
++		if (this.atRest && !this.queueParams && !this.queuePosition) return;
+ 		const dt = Duration.asSecsF64(delta);
+ 		this.currentTime += dt;
+ 		this.currentPosition = this.currentSolver(this.currentTime);
+ 		if (this.queueParams) {
+ 			this.queueParams.time -= dt;
+-			if (this.queueParams.time <= 0) this.updateParams({ ...this.queueParams });
++			if (this.queueParams.time <= 0) {
++				const params = this.queueParams;
++				this.queueParams = void 0;
++				this.params = { ...this.params, ...params };
++				this.resetSolver();
++			}
+ 		}
+ 		if (this.queuePosition) {
+ 			this.queuePosition.time -= dt;
+@@ -5574,11 +5589,12 @@
+ 	updateParams(params, delay = Duration.ZERO) {
+ 		const delaySecs = Duration.asSecsF64(delay);
+ 		if (delaySecs > 0) this.queueParams = {
+-			...this.queuePosition ?? {},
++			...this.queueParams ?? {},
+ 			...params,
+ 			time: delaySecs
+ 		};
+ 		else {
++			this.queueParams = void 0;
+ 			this.queuePosition = void 0;
+ 			this.params = {
+ 				...this.params,
+@@ -6133,29 +6149,44 @@
  //#region src/lyric-player/dom/interlude-dots.ts
  var InterludeDotsEl = class extends InterludeDotsBase {
  	element = document.createElement("div");
@@ -51,7 +148,61 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		}
  	}
  	dispose() {
-@@ -6592,15 +6607,12 @@
+@@ -6234,8 +6265,8 @@
+ 		this.mainLine.update(delta);
+ 		this.bgLine?.update(delta);
+ 	}
+-	commitChanges() {
+-		if (!this.isInRenderRange()) return;
++	commitChanges(inRange = this.isInRenderRange()) {
++		if (!inRange) return;
+ 		if (this.isUiDirty) {
+ 			this.renderStyles();
+ 			this.isUiDirty = false;
+@@ -6288,7 +6319,7 @@
+ 	}
+ 	isInRenderRange(includeOverscan = true) {
+ 		const top = this.posY.getCurrentPosition();
+-		const index = this.lyricPlayer.currentLyricGroups.indexOf(this);
++		const index = this.lyricPlayer.lyricGroupIndexMap.get(this) ?? -1;
+ 		const height = index !== -1 ? this.lyricPlayer.getLineHeight(index) : this.lyricPlayer.defaultLineHeight;
+ 		const viewportHeight = this.lyricPlayer.size[1];
+ 		if (viewportHeight <= 0 || height <= 0) return false;
+@@ -6299,7 +6330,7 @@
+ 		if (!this.element.parentElement) {
+ 			const playerEl = this.lyricPlayer.getElement();
+ 			const groups = this.lyricPlayer.currentLyricGroups;
+-			const myIndex = groups.indexOf(this);
++			const myIndex = this.lyricPlayer.lyricGroupIndexMap.get(this) ?? -1;
+ 			let referenceNode = null;
+ 			if (myIndex !== -1) {
+ 				for (let i = myIndex + 1; i < groups.length; i++) if (groups[i].element.parentElement === playerEl) {
+@@ -6307,6 +6338,7 @@
+ 					break;
+ 				}
+ 			}
++			this.lyricPlayer.onGroupMounted?.(this.element);
+ 			playerEl.insertBefore(this.element, referenceNode);
+ 			this.lyricPlayer.resizeObserver.observe(this.element);
+ 			if (this.bgWrapper) this.lyricPlayer.resizeObserver.observe(this.bgWrapper);
+@@ -6316,6 +6348,7 @@
+ 	}
+ 	hide() {
+ 		if (this.element.parentElement) {
++			this.lyricPlayer.onGroupUnmounted?.(this.element);
+ 			this.lyricPlayer.resizeObserver.unobserve(this.element);
+ 			if (this.bgWrapper) this.lyricPlayer.resizeObserver.unobserve(this.bgWrapper);
+ 			this.element.remove();
+@@ -6327,7 +6360,7 @@
+ 	commitChanges() {
+ 		if (this.isInRenderRange()) {
+ 			this.show();
+-			super.commitChanges();
++			super.commitChanges(true);
+ 		} else this.hide();
+ 	}
+ 	onBgSizeChange(size) {
+@@ -6592,15 +6625,12 @@
  		adapter.resetDOM();
  		const prevWhiteSpace = this.mainElement.style.whiteSpace;
  		this.mainElement.style.whiteSpace = "nowrap";
@@ -72,7 +223,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		}
  		let lockAcquired = false;
  		try {
-@@ -6633,7 +6645,7 @@
+@@ -6633,7 +6663,7 @@
  			this.isBalancing = false;
  		} finally {
  			this.mainElement.style.whiteSpace = prevWhiteSpace;
@@ -81,7 +232,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  			if (lockAcquired) this.isBalancing = false;
  		}
  	}
-@@ -7421,11 +7433,13 @@
+@@ -7421,11 +7451,13 @@
  		}
  	}
  	rebuildStyle() {
@@ -97,10 +248,128 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.mjs b/node
  		}
  	}
  	rebuildElement() {
+@@ -7699,6 +7731,7 @@
+ * 尽可能贴切 Apple Music for iPad 的歌词效果设计，且做了力所能及的优化措施
+ */
+ var DomLyricPlayer = class extends LyricPlayerBase {
++	supportsFrameInvalidation = true;
+ 	abortController = new AbortController();
+ 	currentLyricGroups = [];
+ 	onResize() {
+@@ -7739,6 +7772,12 @@
+ 	constructor() {
+ 		super();
+ 		this.onResize();
++		window.addEventListener("resize", () => {
++			const narrow = window.innerWidth <= 1024;
++			if (narrow === this.narrowViewport) return;
++			this.narrowViewport = narrow;
++			this.calcLayout(LayoutReason.Resize);
++		}, { signal: this.abortController.signal });
+ 		this.element.classList.add("amll-lyric-player", "dom");
+ 		if (this.disableSpring) this.element.classList.add(lyric_player_module_default.disableSpring);
+ 		this.element.addEventListener("click", this.onMouseEventHandler, { signal: this.abortController.signal });
 diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs
 --- a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs
 +++ b/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs
-@@ -6166,29 +6166,44 @@
+@@ -4855,6 +4855,8 @@
+ 		stiffness: 50
+ 	};
+ 	lyricGroupIndexMap = /* @__PURE__ */ new WeakMap();
++	// 沿用窗口宽度的断点，避免在滚动排版期间反复读取窗口几何。
++	narrowViewport = window.innerWidth <= 1024;
+ 	onPageShow = () => {
+ 		this.isPageVisible = true;
+ 		this.setCurrentTime(this.getCurrentTime(), true);
+@@ -5343,7 +5345,7 @@
+ 		const visual = this.visualFrame;
+ 		visual.latestIndex = snapshot.latestHighlightedIndex ?? snapshot.scrollToIndex;
+ 		visual.passedBoundary = interlude ? interlude.anchorLineIndex + 1 : snapshot.scrollToIndex;
+-		visual.isNarrowViewport = window.innerWidth <= 1024;
++		visual.isNarrowViewport = this.narrowViewport;
+ 		const activeCount = result.lineCount;
+ 		let delay = Duration.ZERO;
+ 		let baseDelay = strategy.disableStagger ? Duration.ZERO : Duration.fromSecs(.05);
+@@ -5362,6 +5364,7 @@
+ 		const isBottomFocused = focalTarget.type === "bottom";
+ 		this.bottomLine.setFocused(isBottomFocused);
+ 		this.bottomLine.setTransform(result.bottomLineY, this.resolveBlurLevel(activeCount, isBottomFocused, result.isBottomLineInViewport, snapshot), strategy.snapPosY, delay);
++		this.onLayoutInvalidated?.();
+ 	}
+ 	/**
+ 	* 推导某一行是否处于激活状态
+@@ -5566,14 +5569,19 @@
+ 	getV2;
+ 	queueParams;
+ 	queuePosition;
++	// 只有精确归位后的求解器才能休眠，延迟动作仍按原来的时钟推进。
++	atRest = true;
++	stationary = () => this.targetPosition;
++	zeroVelocity = () => 0;
+ 	constructor(currentPosition = 0) {
+ 		this.targetPosition = currentPosition;
+ 		this.currentPosition = this.targetPosition;
+-		this.currentSolver = () => this.targetPosition;
+-		this.getV = () => 0;
+-		this.getV2 = () => 0;
++		this.currentSolver = this.stationary;
++		this.getV = this.getV2 = this.zeroVelocity;
++		this.atRest = true;
+ 	}
+ 	resetSolver() {
++		this.atRest = false;
+ 		const curV = this.getV(this.currentTime);
+ 		this.currentTime = 0;
+ 		this.currentSolver = solveSpring(this.currentPosition, curV, this.targetPosition, 0, this.params);
+@@ -5581,22 +5589,29 @@
+ 		this.getV2 = getVelocity(this.getV);
+ 	}
+ 	arrived() {
++		if (this.atRest) return !this.queueParams && !this.queuePosition;
+ 		return Math.abs(this.targetPosition - this.currentPosition) < .01 && Math.abs(this.getV(this.currentTime)) < .01 && Math.abs(this.getV2(this.currentTime)) < .01 && this.queueParams === void 0 && this.queuePosition === void 0;
+ 	}
+ 	setPosition(targetPosition) {
+ 		this.targetPosition = targetPosition;
+ 		this.currentPosition = targetPosition;
+-		this.currentSolver = () => this.targetPosition;
+-		this.getV = () => 0;
+-		this.getV2 = () => 0;
++		this.currentSolver = this.stationary;
++		this.getV = this.getV2 = this.zeroVelocity;
++		this.atRest = true;
+ 	}
+ 	update(delta = Duration.ZERO) {
++		if (this.atRest && !this.queueParams && !this.queuePosition) return;
+ 		const dt = Duration.asSecsF64(delta);
+ 		this.currentTime += dt;
+ 		this.currentPosition = this.currentSolver(this.currentTime);
+ 		if (this.queueParams) {
+ 			this.queueParams.time -= dt;
+-			if (this.queueParams.time <= 0) this.updateParams({ ...this.queueParams });
++			if (this.queueParams.time <= 0) {
++				const params = this.queueParams;
++				this.queueParams = void 0;
++				this.params = { ...this.params, ...params };
++				this.resetSolver();
++			}
+ 		}
+ 		if (this.queuePosition) {
+ 			this.queuePosition.time -= dt;
+@@ -5607,11 +5622,12 @@
+ 	updateParams(params, delay = Duration.ZERO) {
+ 		const delaySecs = Duration.asSecsF64(delay);
+ 		if (delaySecs > 0) this.queueParams = {
+-			...this.queuePosition ?? {},
++			...this.queueParams ?? {},
+ 			...params,
+ 			time: delaySecs
+ 		};
+ 		else {
++			this.queueParams = void 0;
+ 			this.queuePosition = void 0;
+ 			this.params = {
+ 				...this.params,
+@@ -6166,29 +6182,44 @@
  //#region src/lyric-player/dom/interlude-dots.ts
  var InterludeDotsEl = class extends InterludeDotsBase {
  	element = document.createElement("div");
@@ -150,7 +419,61 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		}
  	}
  	dispose() {
-@@ -6625,15 +6640,12 @@
+@@ -6267,8 +6298,8 @@
+ 		this.mainLine.update(delta);
+ 		this.bgLine?.update(delta);
+ 	}
+-	commitChanges() {
+-		if (!this.isInRenderRange()) return;
++	commitChanges(inRange = this.isInRenderRange()) {
++		if (!inRange) return;
+ 		if (this.isUiDirty) {
+ 			this.renderStyles();
+ 			this.isUiDirty = false;
+@@ -6321,7 +6352,7 @@
+ 	}
+ 	isInRenderRange(includeOverscan = true) {
+ 		const top = this.posY.getCurrentPosition();
+-		const index = this.lyricPlayer.currentLyricGroups.indexOf(this);
++		const index = this.lyricPlayer.lyricGroupIndexMap.get(this) ?? -1;
+ 		const height = index !== -1 ? this.lyricPlayer.getLineHeight(index) : this.lyricPlayer.defaultLineHeight;
+ 		const viewportHeight = this.lyricPlayer.size[1];
+ 		if (viewportHeight <= 0 || height <= 0) return false;
+@@ -6332,7 +6363,7 @@
+ 		if (!this.element.parentElement) {
+ 			const playerEl = this.lyricPlayer.getElement();
+ 			const groups = this.lyricPlayer.currentLyricGroups;
+-			const myIndex = groups.indexOf(this);
++			const myIndex = this.lyricPlayer.lyricGroupIndexMap.get(this) ?? -1;
+ 			let referenceNode = null;
+ 			if (myIndex !== -1) {
+ 				for (let i = myIndex + 1; i < groups.length; i++) if (groups[i].element.parentElement === playerEl) {
+@@ -6340,6 +6371,7 @@
+ 					break;
+ 				}
+ 			}
++			this.lyricPlayer.onGroupMounted?.(this.element);
+ 			playerEl.insertBefore(this.element, referenceNode);
+ 			this.lyricPlayer.resizeObserver.observe(this.element);
+ 			if (this.bgWrapper) this.lyricPlayer.resizeObserver.observe(this.bgWrapper);
+@@ -6349,6 +6381,7 @@
+ 	}
+ 	hide() {
+ 		if (this.element.parentElement) {
++			this.lyricPlayer.onGroupUnmounted?.(this.element);
+ 			this.lyricPlayer.resizeObserver.unobserve(this.element);
+ 			if (this.bgWrapper) this.lyricPlayer.resizeObserver.unobserve(this.bgWrapper);
+ 			this.element.remove();
+@@ -6360,7 +6393,7 @@
+ 	commitChanges() {
+ 		if (this.isInRenderRange()) {
+ 			this.show();
+-			super.commitChanges();
++			super.commitChanges(true);
+ 		} else this.hide();
+ 	}
+ 	onBgSizeChange(size) {
+@@ -6625,15 +6658,12 @@
  		adapter.resetDOM();
  		const prevWhiteSpace = this.mainElement.style.whiteSpace;
  		this.mainElement.style.whiteSpace = "nowrap";
@@ -171,7 +494,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		}
  		let lockAcquired = false;
  		try {
-@@ -6666,7 +6678,7 @@
+@@ -6666,7 +6696,7 @@
  			this.isBalancing = false;
  		} finally {
  			this.mainElement.style.whiteSpace = prevWhiteSpace;
@@ -180,7 +503,7 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  			if (lockAcquired) this.isBalancing = false;
  		}
  	}
-@@ -7454,11 +7466,13 @@
+@@ -7454,11 +7484,13 @@
  		}
  	}
  	rebuildStyle() {
@@ -196,6 +519,27 @@ diff --git a/node_modules/@applemusic-like-lyrics/core/dist/amll-core.cjs b/node
  		}
  	}
  	rebuildElement() {
+@@ -7732,6 +7764,7 @@
+ * 尽可能贴切 Apple Music for iPad 的歌词效果设计，且做了力所能及的优化措施
+ */
+ var DomLyricPlayer = class extends LyricPlayerBase {
++	supportsFrameInvalidation = true;
+ 	abortController = new AbortController();
+ 	currentLyricGroups = [];
+ 	onResize() {
+@@ -7772,6 +7805,12 @@
+ 	constructor() {
+ 		super();
+ 		this.onResize();
++		window.addEventListener("resize", () => {
++			const narrow = window.innerWidth <= 1024;
++			if (narrow === this.narrowViewport) return;
++			this.narrowViewport = narrow;
++			this.calcLayout(LayoutReason.Resize);
++		}, { signal: this.abortController.signal });
+ 		this.element.classList.add("amll-lyric-player", "dom");
+ 		if (this.disableSpring) this.element.classList.add(lyric_player_module_default.disableSpring);
+ 		this.element.addEventListener("click", this.onMouseEventHandler, { signal: this.abortController.signal });
 diff --git a/node_modules/@applemusic-like-lyrics/core/dist/style.css b/node_modules/@applemusic-like-lyrics/core/dist/style.css
 --- a/node_modules/@applemusic-like-lyrics/core/dist/style.css
 +++ b/node_modules/@applemusic-like-lyrics/core/dist/style.css
