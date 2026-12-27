@@ -2,6 +2,7 @@ import Vue from 'vue';
 import VueRouter from 'vue-router';
 import { isLooseLoggedIn, isAccountLoggedIn } from '@/utils/auth';
 import { isNativePlatform } from '@/utils/platform';
+import { supportsDownloads } from '@/utils/downloadPlatform';
 
 Vue.use(VueRouter);
 const routes = [
@@ -123,8 +124,7 @@ const routes = [
   {
     path: '/downloads',
     name: 'downloads',
-    beforeEnter: (to, from, next) =>
-      next(process.env.IS_ELECTRON ? undefined : '/'),
+    beforeEnter: (to, from, next) => next(supportsDownloads ? undefined : '/'),
     component: () => import('@/views/downloads.vue'),
   },
   {

@@ -59,7 +59,7 @@
         $t('contextMenu.copyUrl')
       }}</div>
       <div
-        v-show="type !== 'cloudDisk' && isElectron"
+        v-if="type !== 'cloudDisk' && supportsDownloads"
         class="item"
         @click="downloadTrack"
       >
@@ -99,6 +99,7 @@ import TrackListItem from '@/components/TrackListItem.vue';
 import ContextMenu from '@/components/ContextMenu.vue';
 import { albumBatch } from '@/utils/downloadTasks';
 import { enqueue } from '@/utils/downloadManager';
+import { supportsDownloads } from '@/utils/downloadPlatform';
 import locale from '@/locale';
 import viewport from '@/mixins/viewport';
 import { observeSize, visibleTrackColumns } from '@/utils/layout';
@@ -189,8 +190,8 @@ export default {
         visibleTrackColumns(this.containerWidth, this.rootFontSize)
       );
     },
-    isElectron() {
-      return process.env.IS_ELECTRON === true;
+    supportsDownloads() {
+      return supportsDownloads;
     },
     isRightClickedTrackLiked() {
       return this.liked.songs.includes(this.rightClickedTrack?.id);

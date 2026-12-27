@@ -134,7 +134,7 @@
           : $t('contextMenu.saveToLibrary')
       }}</div>
       <div class="item">{{ $t('contextMenu.addToPlaylist') }}</div>
-      <div v-if="isElectron" class="item" @click="downloadAlbum">
+      <div v-if="supportsDownloads" class="item" @click="downloadAlbum">
         {{ $t('contextMenu.downloadAlbum') }}
       </div>
       <div class="item" @click="copyUrl(album.id)">{{
@@ -158,6 +158,7 @@ import NProgress from 'nprogress';
 import { isAccountLoggedIn } from '@/utils/auth';
 import { albumBatch } from '@/utils/downloadTasks';
 import { enqueue } from '@/utils/downloadManager';
+import { supportsDownloads } from '@/utils/downloadPlatform';
 import { groupBy, toPairs, sortBy } from 'lodash';
 
 import ExplicitSymbol from '@/components/ExplicitSymbol.vue';
@@ -204,8 +205,8 @@ export default {
   },
   computed: {
     ...mapState(['player', 'data']),
-    isElectron() {
-      return process.env.IS_ELECTRON === true;
+    supportsDownloads() {
+      return supportsDownloads;
     },
     albumTime() {
       let time = 0;

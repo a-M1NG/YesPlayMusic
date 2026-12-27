@@ -249,13 +249,13 @@
         </div>
       </div>
 
-      <h3 v-if="isElectron" ref="downloads" class="download-heading">
+      <h3 v-if="supportsDownloads" ref="downloads" class="download-heading">
         {{ $t('settings.download') }}
         <button v-if="hasWaiting" @click="updateWaiting">{{
           $t('downloads.apply')
         }}</button>
       </h3>
-      <div v-if="isElectron" class="item">
+      <div v-if="supportsDownloads" class="item download-directory">
         <div class="left">
           <div class="title">{{ $t('settings.downloadPath') }}</div>
           <div class="description download-path">{{
@@ -273,7 +273,12 @@
           </button>
         </div>
       </div>
-      <div v-for="field in downloadFields" :key="field.key" class="item">
+      <div
+        v-for="field in downloadFields"
+        :key="field.key"
+        class="item download-setting"
+        :class="{ switches: !field.options }"
+      >
         <div class="left">
           <div class="title">{{ $t('downloads.' + field.key) }}</div>
           <div v-if="field.hint" class="description">{{
@@ -1074,8 +1079,10 @@
 
 <script>
 import { mapState, mapActions } from 'vuex';
+import { supportsDownloads, displayDirectory } from '@/utils/downloadPlatform';
 import {
   chooseFolder,
+  getDefaultDirectory,
   downloads,
   canUpdateTask,
   updateWaiting,
@@ -1106,6 +1113,7 @@ export default {
         size: '0KB',
         length: 0,
       },
+      supportsDownloads,
       defaultDownloadPath: '',
       allOutputDevices: [
         {
@@ -1142,7 +1150,8 @@ export default {
       },
     },
     downloadPathDescription() {
-      if (this.settings.downloadPath) return this.settings.downloadPath;
+      if (this.settings.downloadPath)
+        return displayDirectory(this.settings.downloadPath);
       return this.$t('settings.downloadPathDefault', {
         path: this.defaultDownloadPath,
       });
@@ -1151,7 +1160,7 @@ export default {
       return downloads.tasks.some(canUpdateTask);
     },
     downloadFields() {
-      if (!this.isElectron) return [];
+      if (!this.supportsDownloads) return [];
       const label = k => this.$t('downloads.' + k);
       const choices = keys => keys.map(k => [k, label(k)]);
       const numbers = values => values.map(n => [n, String(n)]);
@@ -1826,14 +1835,15 @@ export default {
   },
   created() {
     this.countDBSize('tracks');
-    if (process.env.IS_ELECTRON) {
-      this.getAllOutputDevices();
-      ipcRenderer
-        .invoke('get-download-default-dir')
+    if (process.env.IS_ELECTRON) this.getAllOutputDevices();
+    if (this.supportsDownloads) {
+      getDefaultDirectory()
         .then(dir => {
-          this.defaultDownloadPath = dir;
+          this.defaultDownloadPath = displayDirectory(dir);
         })
-        .catch(() => {});
+        .catch(() => {
+          this.defaultDownloadPath = this.$t('downloads.defaultDir');
+        });
     }
   },
   mounted() {
@@ -2010,10 +2020,25 @@ export default {
 
 <style lang="scss" scoped>
 .download-heading {
-  scroll-margin-top: 90px;
+  scroll-margin-top: calc(var(--nav-height) + var(--safe-top) + 1rem);
+  gap: 0.75rem;
+  flex-wrap: wrap;
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+.download-directory .right {
+  flex-wrap: wrap;
+}
+.download-setting .right select {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.item.download-setting.switches {
+  flex-wrap: nowrap;
+  .right {
+    flex: 0 0 auto;
+  }
 }
 .download-path {
   max-width: 420px;

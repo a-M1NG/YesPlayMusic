@@ -47,7 +47,7 @@
           </div>
         </div>
         <button
-          v-if="isElectron"
+          v-if="supportsDownloads"
           class="download-button"
           :class="{ selected: $route.name === 'downloads' }"
           :title="$t('downloads.title')"
@@ -81,7 +81,7 @@
     </nav>
 
     <ContextMenu ref="userProfileMenu">
-      <div v-if="isElectron" class="item" @click="toDownloads">
+      <div v-if="supportsDownloads" class="item" @click="toDownloads">
         <svg-icon icon-class="download" />
         {{ $t('library.userProfileMenu.downloads') }}
       </div>
@@ -108,6 +108,7 @@
 
 <script>
 import { downloads } from '@/utils/downloadManager';
+import { supportsDownloads } from '@/utils/downloadPlatform';
 import { mapState } from 'vuex';
 import { isLooseLoggedIn, doLogout } from '@/utils/auth';
 
@@ -130,7 +131,7 @@ export default {
   },
   data() {
     return {
-      isElectron: process.env.IS_ELECTRON === true,
+      supportsDownloads,
       queue: downloads,
       inputFocus: false,
       langs: ['zh-CN', 'zh-TW', 'en', 'tr'],
@@ -218,6 +219,7 @@ nav {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  box-sizing: border-box;
   height: calc(var(--nav-height) + var(--safe-top));
   padding: var(--safe-top) max(var(--gutter), var(--safe-right)) 0
     max(var(--gutter), var(--safe-left));
@@ -253,8 +255,7 @@ nav.has-custom-titlebar {
 }
 
 .navigation-links {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 0 auto;
   display: flex;
   justify-content: center;
   text-transform: uppercase;
@@ -322,6 +323,11 @@ nav.has-custom-titlebar {
     }
   }
 
+  .input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
   input {
     font-size: var(--font-body);
     border: none;
@@ -379,6 +385,8 @@ nav.has-custom-titlebar {
   .ring {
     position: absolute;
     inset: 0;
+    width: 100%;
+    height: 100%;
     transform: rotate(-90deg);
     color: var(--color-primary);
   }
@@ -406,6 +414,8 @@ nav.has-custom-titlebar {
     flex: 0 0 auto;
     user-select: none;
     height: 30px;
+    width: 30px;
+    object-fit: cover;
     margin-left: clamp(6px, 1vw, 12px);
     vertical-align: -7px;
     border-radius: 50%;
@@ -419,6 +429,38 @@ nav.has-custom-titlebar {
   .search-button {
     display: none;
     -webkit-app-region: no-drag;
+  }
+}
+
+html[data-layout='compact'] {
+  .navigation-buttons button {
+    margin: 0;
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .search-box .container {
+    height: 2.25rem;
+  }
+  .search-box .svg-icon {
+    flex-shrink: 0;
+  }
+  .download-button {
+    margin: 0 0 0 0.25rem;
+  }
+}
+@media (pointer: coarse) {
+  .download-button {
+    height: 2.75rem;
+    width: 2.75rem;
+    .ring {
+      inset: 0.25rem;
+      width: calc(100% - 0.5rem);
+      height: calc(100% - 0.5rem);
+    }
+    span {
+      top: 0;
+      right: -2px;
+    }
   }
 }
 </style>

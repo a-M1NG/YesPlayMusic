@@ -155,7 +155,7 @@
         {{ data.user.nickname }}{{ $t('library.sLikedSongs') }}
       </h1>
       <ButtonTwoTone
-        v-if="isElectron"
+        v-if="supportsDownloads"
         icon-class="download"
         @click.native="downloadPlaylist"
       >
@@ -217,7 +217,7 @@
       <div class="item" @click="searchInPlaylist()">{{
         $t('contextMenu.searchInPlaylist')
       }}</div>
-      <div v-if="isElectron" class="item" @click="downloadPlaylist">
+      <div v-if="supportsDownloads" class="item" @click="downloadPlaylist">
         {{ $t('contextMenu.downloadPlaylist') }}
       </div>
       <div
@@ -247,6 +247,7 @@ import {
 import { getTrackDetail } from '@/api/track';
 import { isAccountLoggedIn } from '@/utils/auth';
 import { enqueue } from '@/utils/downloadManager';
+import { supportsDownloads } from '@/utils/downloadPlatform';
 import nativeAlert from '@/utils/nativeAlert';
 import locale from '@/locale';
 
@@ -389,8 +390,8 @@ export default {
   },
   computed: {
     ...mapState(['player', 'data']),
-    isElectron() {
-      return process.env.IS_ELECTRON === true;
+    supportsDownloads() {
+      return supportsDownloads;
     },
     isLikeSongsPage() {
       return this.$route.name === 'likedSongs';
