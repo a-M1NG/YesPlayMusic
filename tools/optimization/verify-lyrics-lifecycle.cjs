@@ -132,11 +132,17 @@ function fixture({
       ];
     },
     filterNeteaseLyric: lines => lines,
+    tabletCoverGradient: require('../../src/utils/tabletCover.js')
+      .tabletCoverGradient,
     Vibrant: {
       from() {
         colors++;
         return {
-          getPalette: () => Promise.resolve({ DarkMuted: { _rgb: [0, 0, 0] } }),
+          build: () => ({
+            result: { colors: [{ rgb: [20, 100, 189], population: 512 }] },
+            getPalette: () =>
+              Promise.resolve({ DarkMuted: { rgb: [0, 0, 0] } }),
+          }),
         };
       },
     },
@@ -247,6 +253,10 @@ function fixture({
     },
     requests,
     visibility,
+    landscape(value) {
+      vm.isLandscape = value;
+      options.watch.tabletPortrait.call(vm);
+    },
     track,
     destroy,
     events,
@@ -1021,6 +1031,31 @@ async function main() {
       f.destroy();
       assert.ok(animations.every(a => a.cancelled));
       assert.ok(f.renderers.every(r => r.getRenderer().disposed));
+    }
+  );
+  await check(
+    '平板竖屏按封面主色显示渐变，快速旋转复用取色并取消过期配色',
+    async () => {
+      const f = fixture({ tablet: true, split: false });
+      try {
+        const { vm } = f;
+        await settle();
+        f.fireTimer(vm.gradientSwapTimer);
+        const portrait = vm.currentBackground;
+        assert.match(portrait, /^linear-gradient\(135deg/);
+        f.landscape(true);
+        assert.ok(vm.gradientSwapTimer);
+        f.landscape(false);
+        assert.equal(vm.gradientSwapTimer, null);
+        assert.equal(vm.currentBackground, portrait);
+        vm.gradientFadeEndTime = 0;
+        f.landscape(true);
+        f.fireTimer(vm.gradientSwapTimer);
+        assert.match(vm.currentBackground, /^linear-gradient\(to top left/);
+        assert.equal(f.colors(), 1);
+      } finally {
+        f.destroy();
+      }
     }
   );
   await check(

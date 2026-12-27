@@ -725,6 +725,7 @@ import {
 import ButtonIcon from '@/components/ButtonIcon.vue';
 import * as Vibrant from 'node-vibrant/dist/vibrant.worker.min.js';
 import Color from 'color';
+import { tabletCoverGradient } from '@/utils/tabletCover';
 import { isAccountLoggedIn } from '@/utils/auth';
 import { hasListSource, getListSourcePath } from '@/utils/playList';
 import locale from '@/locale';
@@ -1013,6 +1014,9 @@ export default {
       // 指针类型变化会改变背景方案，触摸设备需要重新计算渐变色
       this.coverImage = null;
       this.getCoverColor();
+    },
+    tabletPortrait() {
+      this.applyCoverGradient();
     },
     lyricPanelVisible(visible) {
       if (!this.active) return;
@@ -1901,6 +1905,7 @@ export default {
         this.coverLoading = !!cover;
         this.coverRequestToken++;
         this.coverImage = null;
+        this.coverGradients = null;
         if (this.gradientSwapTimer) {
           clearTimeout(this.gradientSwapTimer);
           this.gradientSwapTimer = null;
@@ -1917,32 +1922,45 @@ export default {
       )
         return;
       const cover = this.displayCover + '?param=256y256';
-      if (this.coverImage === cover) return;
+      if (this.coverImage === cover) {
+        this.applyCoverGradient();
+        return;
+      }
       this.coverImage = cover;
       const requestToken = ++this.coverRequestToken;
-      Vibrant.from(cover, { colorCount: 1 })
+      // 共用一次 Worker 取色。旋转屏幕只需在两种配色之间切换。
+      const extractor = Vibrant.from(cover).build();
+      extractor
         .getPalette()
         .then(palette => {
           if (this._isDestroyed) return;
           if (this.coverRequestToken !== requestToken) return;
+          const portrait = this.isTablet
+            ? tabletCoverGradient(extractor.result.colors)
+            : null;
           const swatch =
             palette.DarkMuted || palette.Vibrant || palette.Muted || null;
-          if (!swatch) return;
-          const originColor = Color.rgb(swatch._rgb);
-          const color = originColor.darken(0.1).rgb().string();
-          const wantsGradient =
-            this.settings.lyricsBackground === true ||
-            (this.coarsePointer && this.settings.lyricsBackground === 'amll');
-          if (!wantsGradient) return;
-          const color2 = originColor.lighten(0.28).rotate(-30).rgb().string();
-          this.applyBackground(
-            `linear-gradient(to top left, ${color}, ${color2})`
-          );
+          let standard = null;
+          if (swatch) {
+            const originColor = Color.rgb(swatch.rgb);
+            const color = originColor.darken(0.1).rgb().string();
+            const color2 = originColor.lighten(0.28).rotate(-30).rgb().string();
+            standard = `linear-gradient(to top left, ${color}, ${color2})`;
+          }
+          this.coverGradients = { standard, portrait };
+          this.applyCoverGradient();
         })
         .catch(error => {
           if (this.coverRequestToken === requestToken) this.coverImage = null;
           console.debug('[lyrics] cover color unavailable', error);
         });
+    },
+    applyCoverGradient() {
+      if (!this.active || !this.showGradientBackground || !this.coverGradients)
+        return;
+      const { standard, portrait } = this.coverGradients;
+      const gradient = this.tabletPortrait && portrait ? portrait : standard;
+      if (gradient) this.applyBackground(gradient);
     },
     /**
      * 切换渐变背景。
@@ -1955,9 +1973,13 @@ export default {
      * 先排队等到本轮结束再写；排队期间又来了新配色会先撤掉这次排队。
      */
     applyBackground(gradient) {
+      if (this.gradientSwapTimer) {
+        clearTimeout(this.gradientSwapTimer);
+        this.gradientSwapTimer = null;
+      }
+      if (gradient === this.currentBackground) return;
       const delay = this.gradientFadeEndTime - Date.now();
       if (delay > 0) {
-        if (this.gradientSwapTimer) clearTimeout(this.gradientSwapTimer);
         this.gradientSwapTimer = setTimeout(() => {
           this.gradientSwapTimer = null;
           if (this._isDestroyed) return;
@@ -1965,8 +1987,6 @@ export default {
         }, delay);
         return;
       }
-      if (gradient === this.currentBackground) return;
-      if (this.gradientSwapTimer) clearTimeout(this.gradientSwapTimer);
       const nextLayer = this.gradientLayer === 0 ? 1 : 0;
       this.$set(this.layerBackgrounds, nextLayer, gradient);
       this.gradientSwapTimer = setTimeout(() => {
