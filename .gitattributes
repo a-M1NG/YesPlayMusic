@@ -5,3 +5,5 @@
 *.mp3 binary
 *.icns binary
 *.gif binary
+# A unified diff prefixes context lines with a space before the original tabs.
+patches/@applemusic-like-lyrics+core+0.6.0.patch whitespace=-space-before-tab

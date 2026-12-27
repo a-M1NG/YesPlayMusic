@@ -1,3 +1,4 @@
+require('./tools/amll/ensure-core-patch.cjs')();
 const webpack = require('webpack');
 const path = require('path');
 function resolve(dir) {
