@@ -152,6 +152,41 @@ function exclusive(fn) {
   return result;
 }
 
+// 每个任务独占一个目录。恢复或清理前验证任务标记，不接管已有的同名文件。
+async function workspace(root, task) {
+  const folder = path.join(root, '.ypm-' + task.id);
+  const owner = path.join(folder, 'owner');
+  const marker = task.id + '-' + task.trackId;
+  if (!task.discard) {
+    try {
+      await io.mkdir(folder, { mode: 0o700 });
+      await io.writeFile(owner, marker, { flag: 'wx' });
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  }
+  const stat = await io.lstat(folder);
+  if (
+    !stat.isDirectory() ||
+    !(await regularFile(owner)) ||
+    (await io.readFile(owner, 'utf8')) !== marker
+  )
+    throw failure('conflict');
+  return path.join(folder, 'audio.part');
+}
+
+async function cleanWorkspace(partial) {
+  const folder = path.dirname(partial);
+  await discardPartial(partial);
+  for (const type of ['mp3', 'flac']) {
+    await io.unlink(partial + '.' + type).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+  }
+  await io.unlink(path.join(folder, 'owner'));
+  await io.rmdir(folder);
+}
+
 async function download(task, root, progress, proxy) {
   const { id, trackId, source, options, repair } = task;
   if (
@@ -162,14 +197,18 @@ async function download(task, root, progress, proxy) {
     return { status: 'failed', reason: 'conflict' };
   const control = new Transfer();
   active.set(id, control);
-  const partial = path.join(root, '.ypm-' + id + '.part');
-  let tagged,
+  let partial,
+    tagged,
     keep = false;
   const warnings = [];
   try {
-    if (task.discard) return { status: 'cancelled' };
+    if (task.discard) {
+      partial = await workspace(root, task);
+      return { status: 'cancelled' };
+    }
     const dest = destination(root, task);
     await safeDirectory(root, dest.directory);
+    partial = await workspace(root, task);
     control.check();
     let input = partial;
     if (repair) {
@@ -299,8 +338,8 @@ async function download(task, root, progress, proxy) {
       retryable: !!issue.retryable,
     };
   } finally {
-    if (!keep) await discardPartial(partial).catch(() => {});
-    if (tagged) await io.unlink(tagged).catch(() => {});
+    if (partial && !keep) await cleanWorkspace(partial).catch(() => {});
+    else if (tagged) await io.unlink(tagged).catch(() => {});
     active.delete(id);
   }
 }
