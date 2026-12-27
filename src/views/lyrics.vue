@@ -2694,10 +2694,11 @@ export default {
   display: block;
   overflow: hidden;
   .left-side {
+    // 顶部入口、两排按钮和进度条优先占位，矮屏将剩余高度分配给封面。
     --lyrics-cover-size: min(
       82vw,
       calc(var(--usable-width) - 32px),
-      max(140px, calc(var(--room) - 342px)),
+      max(130px, calc(var(--room) - 372px)),
       44vh
     );
     width: 100%;
@@ -2715,7 +2716,7 @@ export default {
       align-items: center;
       width: min(100%, max(var(--lyrics-cover-size), 85vw), 36rem);
       margin: auto 0;
-      gap: clamp(18px, 5vh, 50px);
+      gap: clamp(14px, 4.5vh, 48px);
     }
     .cover {
       --lyrics-cover-size: inherit;
@@ -2729,7 +2730,7 @@ export default {
     --lyrics-cover-size: min(
       76vw,
       calc(var(--usable-width) - 48px),
-      max(200px, calc(var(--room) - 431px)),
+      max(158px, calc(var(--room) - 468px)),
       52vh,
       42rem
     );

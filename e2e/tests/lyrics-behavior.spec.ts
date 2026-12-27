@@ -747,7 +747,7 @@ test.describe('歌词页布局', () => {
     const expectedCover = Math.min(
       width * 0.82,
       width - 32,
-      Math.max(140, height - 342),
+      Math.max(130, height - 372),
       height * 0.44
     );
     const expectedControls = Math.min(
@@ -783,8 +783,8 @@ test.describe('歌词页布局', () => {
     expect(metrics.cover.top / height).toBeLessThanOrEqual(0.16);
     near(
       metrics.topPart.top - metrics.cover.bottom,
-      height * 0.05,
-      '封面与信息行的间距为 5vh'
+      height * 0.045,
+      '封面与信息行的间距为 4.5vh'
     );
     near(
       metrics.progress.top - metrics.topPart.bottom,
@@ -917,7 +917,7 @@ test.describe('歌词页布局', () => {
     const tabletCover = Math.min(
       metrics.viewport.width * 0.76,
       metrics.viewport.height * 0.52,
-      metrics.viewport.height - 431
+      metrics.viewport.height - 468
     );
     expect(
       Math.abs(metrics.cover.width - tabletCover),
