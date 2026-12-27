@@ -5,10 +5,11 @@
   >
     <div class="art">
       <img
-        v-if="task.picUrl"
+        v-if="task.picUrl && task.picUrl !== failedCover"
         :src="task.picUrl | resizeImage(112)"
         loading="lazy"
         alt=""
+        @error="failedCover = task.picUrl"
       />
       <svg-icon v-else icon-class="download" />
       <button
@@ -103,6 +104,9 @@ export default {
   props: {
     task: { type: Object, required: true },
     compact: { type: Boolean, default: false },
+  },
+  data() {
+    return { failedCover: null };
   },
   computed: {
     transfer() {
