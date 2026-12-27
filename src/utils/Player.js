@@ -969,11 +969,15 @@ export default class {
       this.volume = 0;
     }
   }
-  setOutputDevice() {
-    if (this._howler?._sounds.length <= 0 || !this._howler?._sounds[0]._node) {
-      return;
+  async setOutputDevice() {
+    // Android WebView 可能没有输出设备选择接口，不能因此中断音源加载和进度恢复。
+    const media = this._howler?._sounds?.[0]?._node;
+    if (typeof media?.setSinkId !== 'function') return;
+    try {
+      await media.setSinkId(store.state.settings.outputDevice || '');
+    } catch (error) {
+      console.warn('[player] 无法切换音频输出设备', error.name);
     }
-    this._howler?._sounds[0]._node.setSinkId(store.state.settings.outputDevice);
   }
 
   replacePlaylist(

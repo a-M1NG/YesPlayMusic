@@ -20,6 +20,7 @@ function fixture() {
     },
   };
   class Howl {
+    _sounds = [{ _node: {} }];
     position = 0;
     on() {}
     once(name, fn) {
@@ -68,7 +69,6 @@ function fixture() {
     _initMediaSession() {},
     _cacheNextTrack() {},
     play() {},
-    setOutputDevice() {},
   });
   return { p, saved: () => Number(saved) };
 }
@@ -100,7 +100,7 @@ test('切歌等待音源时，旧时钟、延迟跳转和轮询不能填回上�
   assert.deepEqual([p.progress, p.seek(), saved()], [0, 0, 0]);
 });
 
-test('恢复应用保留原进度，同曲重新播放时从零开始', async () => {
+test('没有 setSinkId 时也能恢复进度，同曲重新播放从零开始', async () => {
   const { p, saved } = fixture();
   p._init();
   await new Promise(resolve => setImmediate(resolve));
