@@ -230,28 +230,124 @@ async function checkPortrait(page, name, report, width) {
     name + ' more'
   );
   if (name === '640x960') {
-    const expected = [90, 72, 460, 460];
+    const expected = [113, 95, 414, 414];
     report.art.forEach((value, i) =>
       assert.ok(
         Math.abs(value - expected[i]) <= 1,
         name + ' cover ' + report.art
       )
     );
-    // 本地样本没有音源。切换显示状态检验暂停图标，随后回到静止状态。
+    // 切换状态时只缩放封面，文字与进度条不跟随移动。
     const pause = await page.evaluate(async () => {
-      const { p, app } = window.fixture;
+      const { p, app, lyrics } = window.fixture;
+      const art = lyrics.$refs.coverArt;
+      const title = lyrics.$el.querySelector('.track-info');
+      const before = title.getBoundingClientRect().top;
+      const settle = async () => {
+        await app.$nextTick();
+        await Promise.all(art.getAnimations().map(a => a.finished));
+      };
       p._playing = true;
-      await app.$nextTick();
+      await settle();
+      const playing = art.getBoundingClientRect();
+      const shift = title.getBoundingClientRect().top - before;
       const svg = document.querySelector('.tablet-actions #play svg');
       const rect = svg.getBoundingClientRect();
       const use = svg.querySelector('use');
       const href = use.getAttribute('xlink:href') || use.getAttribute('href');
       p._playing = false;
-      await app.$nextTick();
-      return [href, Math.round(rect.width), Math.round(rect.height)];
+      await settle();
+      return [
+        href,
+        Math.round(rect.width),
+        Math.round(rect.height),
+        Math.round(playing.width),
+        Math.round(art.getBoundingClientRect().width),
+        shift,
+      ];
     });
-    assert.deepEqual(pause, ['#icon-tablet-pause', 32, 39]);
+    assert.deepEqual(pause, ['#icon-tablet-pause', 32, 39, 460, 414, 0]);
   }
+}
+
+async function checkSkipFeedback(page) {
+  const state = await page.evaluate(async () => {
+    const { lyrics, p } = window.fixture;
+    const calls = [];
+    const frames = [];
+    const previous = p.playPrevTrack,
+      next = p.playNextTrack;
+    p.playPrevTrack = () => calls.push('previous');
+    p.playNextTrack = () => calls.push('next');
+    try {
+      for (const name of ['previous', 'next', 'next']) {
+        const button = lyrics.$el.querySelector('.media-' + name + '-button');
+        button.click();
+        const effects = button
+          .querySelector('svg')
+          .getAnimations()
+          .filter(a => a.id === 'track-skip');
+        frames.push([
+          effects.length,
+          effects[0]?.effect.getKeyframes()[1].transform,
+        ]);
+      }
+    } finally {
+      p.playPrevTrack = previous;
+      p.playNextTrack = next;
+    }
+    return { calls, frames };
+  });
+  assert.deepEqual(state.calls, ['previous', 'next', 'next']);
+  assert.deepEqual(
+    state.frames.map(row => row[0]),
+    [1, 1, 1]
+  );
+  assert.match(state.frames[0][1], /-20%/);
+  assert.match(state.frames[1][1], /\(20%/);
+}
+
+async function checkProgressEnds(page, pane) {
+  const measurements = await page.evaluate(async pane => {
+    const { p, app, lyrics } = window.fixture;
+    const initial = p._progress;
+    const rail = lyrics.$el.querySelector(
+      (pane === 'cover' ? '.progress-bar' : '.lyric-progress') +
+        ' .slider .vue-slider-rail'
+    );
+    const fill = rail.querySelector('.vue-slider-process');
+    const width = el => el.getBoundingClientRect().width;
+    const result = [];
+    try {
+      for (const t of [
+        0,
+        1,
+        p.currentTrackDuration - 1,
+        p.currentTrackDuration,
+      ]) {
+        p._progress = t;
+        await app.$nextTick();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        result.push({
+          fill: width(fill),
+          rail: width(rail),
+          height: rail.getBoundingClientRect().height,
+          clipped: getComputedStyle(rail).overflow === 'hidden',
+          radius: parseFloat(getComputedStyle(fill).borderTopLeftRadius),
+        });
+      }
+    } finally {
+      p._progress = initial;
+    }
+    return result;
+  }, pane);
+  const [zero, first, nearEnd, end] = measurements;
+  assert.equal(zero.fill, 0, pane + ' 起点不应显示已播进度');
+  assert.ok(first.fill >= first.height && first.height > 0, pane + ' 起播圆头');
+  assert.ok(nearEnd.fill < nearEnd.rail && nearEnd.fill > first.fill);
+  assert.ok(Math.abs(end.fill - end.rail) < 1, pane + ' 终点填满轨道');
+  for (const row of measurements)
+    assert.ok(row.clipped && row.radius >= row.height / 2, pane + ' 圆角边界');
 }
 
 // 在切换前记录起点，持续到交接后的第一帧。图层常驻时必须检查实际显示状态。
@@ -412,8 +508,18 @@ async function run() {
             path: path.resolve(__dirname, '../../images/logo.png'),
             headers: { 'access-control-allow-origin': '*' },
           });
-        if (url.pathname.startsWith('/api/'))
+        // 队列会查询歌曲详情，播放器初始化还会请求私人 FM。
+        // 内置服务使用独立端口，离线响应需要允许当前测试页面携带凭据。
+        if (
+          (url.origin === 'http://127.0.0.1:3000' &&
+            ['/song/detail', '/personal_fm'].includes(url.pathname)) ||
+          (url.origin === base && url.pathname.startsWith('/api/'))
+        )
           return r.fulfill({
+            headers: {
+              'access-control-allow-origin': base,
+              'access-control-allow-credentials': 'true',
+            },
             json: {
               code: 200,
               data: [{ id: 1 }, { id: 2 }],
@@ -564,6 +670,9 @@ async function run() {
       else assert.ok(play[3][2] >= 38, name + ' play glyph');
       if ([390, 844, 640, 1024].includes(width))
         await checkPlaybackMode(page, 'cover');
+      if ([390, 640, 1024].includes(width)) await checkSkipFeedback(page);
+      if ([390, 640, 1024].includes(width))
+        await checkProgressEnds(page, 'cover');
       const [x, y, w, h] = report.art;
       assert.ok(
         x >= 0 &&
@@ -673,6 +782,8 @@ async function run() {
           checkFonts(rows);
         }
         await page.screenshot({ path: path.join(out, name + '-lyrics.png') });
+        await page.evaluate(() => window.fixture.lyrics.showLyricControls());
+        await checkProgressEnds(page, 'lyric');
         await checkPlaybackMode(page, 'lyric');
         await rotate(height, width);
         await checkLayout(tablet ? 'split' : 'stacked');

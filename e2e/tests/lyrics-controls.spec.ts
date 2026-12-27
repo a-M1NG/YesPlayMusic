@@ -670,7 +670,9 @@ async function startHeroSampler(page: Page, targetSelector: string) {
           visibility: style.visibility,
           opacity: style.opacity,
           display: style.display,
-          borderRadius: Number.parseFloat(style.borderTopLeftRadius),
+          borderRadius:
+            Number.parseFloat(style.borderTopLeftRadius) *
+            (element.getBoundingClientRect().width / parseFloat(style.width)),
           rect: readRect(element),
         };
       };
