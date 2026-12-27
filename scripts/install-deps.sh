@@ -10,7 +10,8 @@ yarn --version
 
 yarn install --ignore-scripts
 
-npx patch-package
+node tools/amll/ensure-core-patch.cjs
+npx patch-package --error-on-fail
 
 npx playwright install chromium
 
