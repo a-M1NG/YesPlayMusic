@@ -109,7 +109,7 @@
 .lyrics-page .vue-slider-rail {
   background-color: rgba(128, 128, 128, 0.18);
   border-radius: 2px;
-  height: 4px;
+  height: var(--progress-height, 4px);
   opacity: 0.88;
 }
 
@@ -152,6 +152,15 @@ html[data-device='tablet'] .lyrics-page .slider .vue-slider-rail {
 html[data-device='phone'] .lyrics-page .slider .vue-slider-process,
 html[data-device='tablet'] .lyrics-page .slider .vue-slider-process {
   border-radius: inherit;
+}
+
+/* 刚开始播放时让填充至少容纳一个圆形端点。零进度保持为空，拖动位置仍按时间计算。 */
+html[data-device='phone'] .lyrics-page .slider.has-progress .vue-slider-process,
+html[data-device='tablet']
+  .lyrics-page
+  .slider.has-progress
+  .vue-slider-process {
+  min-width: var(--progress-height, 4px);
 }
 
 /* 触摸结束后浏览器可能保留 hover，拖动反馈跟随组件自身的焦点状态。 */
