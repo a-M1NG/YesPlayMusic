@@ -308,46 +308,130 @@ async function checkSkipFeedback(page) {
 }
 
 async function checkProgressEnds(page, pane) {
-  const measurements = await page.evaluate(async pane => {
-    const { p, app, lyrics } = window.fixture;
+  const selector =
+    pane === 'cover'
+      ? '.lyrics-page .progress-bar'
+      : '.lyrics-page .lyric-progress';
+  const bar = page.locator(selector);
+  const rows = await bar.evaluate(async container => {
+    const { p, app } = window.fixture;
     const initial = p._progress;
-    const rail = lyrics.$el.querySelector(
-      (pane === 'cover' ? '.progress-bar' : '.lyric-progress') +
-        ' .slider .vue-slider-rail'
-    );
+    const max = p.currentTrackDuration;
+    const rail = container.querySelector('.slider .vue-slider-rail');
     const fill = rail.querySelector('.vue-slider-process');
-    const width = el => el.getBoundingClientRect().width;
+    const handle = rail.querySelector('.vue-slider-dot-handle');
+    const elapsed = container.querySelector('span');
     const result = [];
     try {
-      for (const t of [
+      // 播放器轮询得到小数秒；最后一次采样可能已经超过滑块的整数上限。
+      for (const time of [
         0,
+        0.05,
+        0.49,
+        0.99,
         1,
-        p.currentTrackDuration - 1,
-        p.currentTrackDuration,
+        1.25,
+        2,
+        max / 2,
+        max - 0.3,
+        max,
+        max + 0.3,
+        0,
       ]) {
-        p._progress = t;
+        p._progress = time;
         await app.$nextTick();
-        await new Promise(resolve => requestAnimationFrame(resolve));
+        const bounds = rail.getBoundingClientRect();
         result.push({
-          fill: width(fill),
-          rail: width(rail),
-          height: rail.getBoundingClientRect().height,
+          time,
+          max,
+          elapsed: elapsed.textContent.trim(),
+          fill: fill.getBoundingClientRect().width,
+          rail: bounds.width,
+          height: bounds.height,
           clipped: getComputedStyle(rail).overflow === 'hidden',
           radius: parseFloat(getComputedStyle(fill).borderTopLeftRadius),
+          handle: getComputedStyle(handle).visibility,
         });
       }
     } finally {
       p._progress = initial;
+      await app.$nextTick();
     }
     return result;
-  }, pane);
-  const [zero, first, nearEnd, end] = measurements;
-  assert.equal(zero.fill, 0, pane + ' 起点不应显示已播进度');
-  assert.ok(first.fill >= first.height && first.height > 0, pane + ' 起播圆头');
-  assert.ok(nearEnd.fill < nearEnd.rail && nearEnd.fill > first.fill);
-  assert.ok(Math.abs(end.fill - end.rail) < 1, pane + ' 终点填满轨道');
-  for (const row of measurements)
-    assert.ok(row.clipped && row.radius >= row.height / 2, pane + ' 圆角边界');
+  });
+  for (const row of rows) {
+    const label = pane + ' ' + row.time + 's';
+    assert.ok(row.rail > 0 && row.height > 0, label + ' 进度条尺寸');
+    assert.ok(row.clipped && row.radius >= row.height / 2, label + ' 圆角边界');
+    assert.equal(row.handle, 'hidden', label + ' 非拖动状态隐藏手柄');
+    if (row.time < 1) {
+      assert.equal(row.elapsed, '0:00', label + ' 起播时间');
+      assert.equal(row.fill, 0, label + ' 首秒内和归零后应为空轨');
+    } else {
+      const expected = row.rail * Math.min(row.time / row.max, 1);
+      assert.ok(
+        Math.abs(row.fill - expected) < 0.05,
+        label + ' 填充宽度应为 ' + expected + 'px，实际为 ' + row.fill + 'px'
+      );
+    }
+  }
+
+  // 直接赋值无法覆盖 lazy 拖动。通过实际触摸事件检查手柄和松手后的填充。
+  const initial = await page.evaluate(() => window.fixture.p._progress);
+  const rail = bar.locator('.slider .vue-slider-rail');
+  await rail.tap({ trial: true, timeout: 3000 });
+  const bounds = await rail.boundingBox();
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, fraction) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints:
+        type === 'touchEnd'
+          ? []
+          : [
+              {
+                x: bounds.x + bounds.width * fraction,
+                y: bounds.y + bounds.height / 2,
+              },
+            ],
+    });
+  const read = () =>
+    rail.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      return {
+        handle: getComputedStyle(el.querySelector('.vue-slider-dot-handle'))
+          .visibility,
+        fill: el.querySelector('.vue-slider-process').getBoundingClientRect()
+          .width,
+      };
+    });
+  try {
+    await touch('touchStart', 0.25);
+    await touch('touchMove', 0.75);
+    const dragging = await read();
+    assert.equal(dragging.handle, 'visible', pane + ' 拖动时显示手柄');
+    assert.ok(
+      Math.abs(dragging.fill - bounds.width * 0.75) < 2,
+      pane + ' 填充跟随触摸位置'
+    );
+    await touch('touchMove', -0.01);
+    assert.equal((await read()).fill, 0, pane + ' 拖回起点无残留填充');
+    await touch('touchEnd');
+    await rail
+      .locator('.vue-slider-dot-handle')
+      .waitFor({ state: 'hidden', timeout: 2000 });
+    assert.equal((await read()).fill, 0, pane + ' 松手后保持空轨');
+  } finally {
+    await cdp.detach();
+    // 本地布局样例没有音频实例，拖动后显式同步滑块值，供后续面板测试复用。
+    await page.evaluate(async initial => {
+      const { p, app } = window.fixture;
+      p._progress = 0;
+      await app.$nextTick();
+      p._progress = initial;
+      await app.$nextTick();
+    }, initial);
+  }
 }
 
 // 在切换前记录起点，持续到交接后的第一帧。图层常驻时必须检查实际显示状态。
@@ -671,7 +755,7 @@ async function run() {
       if ([390, 844, 640, 1024].includes(width))
         await checkPlaybackMode(page, 'cover');
       if ([390, 640, 1024].includes(width)) await checkSkipFeedback(page);
-      if ([390, 640, 1024].includes(width))
+      if ([390, 844, 640, 1024].includes(width))
         await checkProgressEnds(page, 'cover');
       const [x, y, w, h] = report.art;
       assert.ok(
