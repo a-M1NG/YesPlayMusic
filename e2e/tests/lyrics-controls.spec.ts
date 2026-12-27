@@ -106,7 +106,7 @@ async function waitForHeroIdle(page: Page) {
           const running = Boolean(
             pageElement && pageElement.classList.contains('hero-running')
           );
-          return !hero && !running;
+          return !hero?.getClientRects().length && !running;
         }),
       { message: 'Hero 动画应结束', timeout: 10_000 }
     )
@@ -636,7 +636,7 @@ async function findBottomControlButton(page: Page, kind: 'repeat' | 'shuffle') {
   return buttons.nth(index);
 }
 
-/** 安装逐帧采样器：记录 .lyrics-hero 是否存在、几何与 transform，以及目标元素状态 */
+/** 安装逐帧采样器：记录 .lyrics-hero 是否可见、几何与 transform，以及目标元素状态 */
 async function startHeroSampler(page: Page, targetSelector: string) {
   await page.evaluate(
     ({ selector }) => {
@@ -694,7 +694,8 @@ async function startHeroSampler(page: Page, targetSelector: string) {
       };
       const tick = () => {
         if (!state.running) return;
-        const hero = document.querySelector('.lyrics-hero');
+        const layer = document.querySelector('.lyrics-hero');
+        const hero = layer?.getClientRects().length ? layer : null;
         let transform = null;
         let motion = null;
         if (hero) {
@@ -760,7 +761,7 @@ function assertHeroTimeline(
     .find(sample => sample.exists && sample.t - (clickTime as number) <= 25);
   expect(
     firstAfterClick.exists || Boolean(within25ms),
-    '点击后的第 1 个采样帧（或 25ms 内）应插入 .lyrics-hero'
+    '点击后的第 1 个采样帧（或 25ms 内）应显示 .lyrics-hero'
   ).toBe(true);
 
   const heroIndexes = samples.reduce<number[]>((list, sample, index) => {
@@ -1405,7 +1406,7 @@ test.describe('歌词页新增交互', () => {
       'opacity',
       '1'
     );
-    await expect(page.locator('.lyrics-hero')).toHaveCount(0);
+    await expect(page.locator('.lyrics-hero')).toBeHidden();
   });
 
   test('歌词缩略图切回封面时 Hero 首帧出现且连续无回弹', async ({ page }) => {
@@ -1432,6 +1433,6 @@ test.describe('歌词页新增交互', () => {
       'opacity',
       '1'
     );
-    await expect(page.locator('.lyrics-hero')).toHaveCount(0);
+    await expect(page.locator('.lyrics-hero')).toBeHidden();
   });
 });

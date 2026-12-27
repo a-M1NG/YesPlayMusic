@@ -272,7 +272,7 @@ test.describe('歌词页', () => {
     await expectPane(page, 'cover');
     await expectStackedExclusive(page, 'cover');
     // 等 Hero 动画结束再测封面拖拽，避免读到过渡中的封面位置
-    await expect(page.locator('.lyrics-hero')).toHaveCount(0);
+    await expect(page.locator('.lyrics-hero')).toBeHidden();
 
     // 鼠标拖动超过阈值不应切换面板
     const cover = page.locator('.lyrics-page .left-side .cover');

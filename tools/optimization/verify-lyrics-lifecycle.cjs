@@ -379,6 +379,7 @@ function prepareHero(vm) {
     coverArt: rect(50, 120, 240, 18),
     topbarCover: rect(12, 14, 48, 9),
     heroLayer: rect(50, 120, 240, 18),
+    heroImage: { complete: true, naturalWidth: 1024 },
     amllLyricPlayer: {
       player: {},
       lines: vm.lyricToShow,
@@ -521,6 +522,60 @@ async function main() {
         f.destroy();
       }
       assert.equal(f.timers.size, 0);
+    }
+  );
+  await check(
+    'Hero 展开沿用大图分辨率，圆角平滑变化，过期回调不会结束新动画',
+    async () => {
+      const f = fixture({ tablet: true, split: false });
+      try {
+        const { vm } = f;
+        await settle();
+        prepareHero(vm);
+        const animations = [];
+        vm.$refs.heroLayer.animate = (frames, timing) => {
+          const animation = {
+            frames,
+            timing,
+            cancel() {
+              this.cancelled = true;
+            },
+          };
+          animations.push(animation);
+          return animation;
+        };
+        const enter = vm.switchPane('lyric');
+        await f.frame();
+        await f.frame();
+        await enter;
+        await f.frame();
+        const oldFinish = animations[0].onfinish;
+        vm.cancelHero();
+        assert.equal(animations[0].cancelled, true);
+        await vm.switchPane('cover');
+        assert.equal(vm.hero.style.width, '240px');
+        assert.equal(vm.hero.style.borderRadius, '45px');
+        await f.frame();
+        oldFinish();
+        assert.equal(vm.heroFlying, true);
+        const animation = animations[1];
+        assert.equal(animation.timing.duration, 420);
+        for (const { offset, transform, borderRadius } of animation.frames) {
+          const scale = Number(transform.match(/scale\(([^)]+)\)/)[1]);
+          assert.ok(
+            Math.abs(parseFloat(borderRadius) * scale - (9 + 9 * offset)) < 0.01
+          );
+        }
+        animation.onfinish();
+        assert.equal(vm.heroRunning, false);
+        assert.equal(animation.cancelled, true);
+        vm.$refs.heroImage.naturalWidth = 0;
+        await vm.switchPane('lyric');
+        assert.equal(vm.heroRunning, false);
+        assert.equal(vm.mobilePane, 'lyric');
+      } finally {
+        f.destroy();
+      }
     }
   );
   await check(

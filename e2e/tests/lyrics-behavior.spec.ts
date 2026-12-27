@@ -91,7 +91,7 @@ async function waitForHeroIdle(page: Page) {
           const running = Boolean(
             pageElement && pageElement.classList.contains('hero-running')
           );
-          return !hero && !running;
+          return !hero?.getClientRects().length && !running;
         }),
       { message: 'Hero 动画应结束', timeout: 10_000 }
     )
@@ -226,7 +226,7 @@ async function waitForLyricControlsSettled(page: Page) {
     .toBe(true);
 }
 
-/** 安装 Hero 采样器：记录 .lyrics-hero 是否存在、transform 与目标元素状态 */
+/** 安装 Hero 采样器：记录 .lyrics-hero 是否可见、transform 与目标元素状态 */
 async function startHeroSampler(page: Page, targetSelector: string) {
   await page.evaluate(
     ({ selector }) => {
@@ -271,7 +271,8 @@ async function startHeroSampler(page: Page, targetSelector: string) {
       };
       const tick = () => {
         if (!state.running) return;
-        const hero = document.querySelector('.lyrics-hero');
+        const layer = document.querySelector('.lyrics-hero');
+        const hero = layer?.getClientRects().length ? layer : null;
         const motion = hero
           ? parse(getComputedStyle(hero).transform)
           : { scale: null, tx: null, ty: null };
@@ -326,7 +327,7 @@ function assertHeroContinuous(timeline: HeroTimeline) {
     .find(sample => sample.exists && sample.t - (clickTime as number) <= 25);
   expect(
     firstAfterClick.exists || Boolean(within25ms),
-    '点击后的第 1 个采样帧（或 25ms 内）应插入 .lyrics-hero'
+    '点击后的第 1 个采样帧（或 25ms 内）应显示 .lyrics-hero'
   ).toBe(true);
 
   const heroIndexes = samples.reduce<number[]>((list, sample, index) => {
@@ -996,7 +997,7 @@ test.describe('歌词入场稳定与 Hero 连续', () => {
 
     assertHeroContinuous(timeline);
     await expectPane(page, 'lyric');
-    await expect(page.locator('.lyrics-hero')).toHaveCount(0);
+    await expect(page.locator('.lyrics-hero')).toBeHidden();
 
     expect(samples.length, '应取得 200ms 与 900ms 两次行位置采样').toBe(2);
     expect(samples[0].at, '第一次采样应落在 200ms 之后').toBeGreaterThanOrEqual(

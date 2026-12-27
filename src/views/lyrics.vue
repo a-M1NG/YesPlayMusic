@@ -580,13 +580,14 @@
       </div>
       <!-- 封面在缩略图与大封面之间移动的 Hero 动画层 -->
       <div
-        v-if="hero"
+        v-if="hasCoverImage && !lyricsSplit"
+        v-show="heroRunning"
         ref="heroLayer"
         class="lyrics-hero"
-        :style="hero.style"
+        :style="hero && hero.style"
         @transitionend="onHeroTransitionEnd"
       >
-        <img :src="hero.src" alt="" />
+        <img ref="heroImage" :src="imageUrl" alt="" />
       </div>
       <!-- 关闭歌词页的返回按钮：封面态与分栏布局下显示，歌词态由顶部信息条返回封面 -->
       <div
@@ -987,6 +988,7 @@ export default {
     },
     active(active) {
       this.initDate();
+      if (!active && this.heroRunning) this.cancelHero();
       // 隐藏时固定已挂载的歌词投影。新结果只保存在数据层，恢复后再创建播放器。
       this.suspendedLines =
         active && this.lyricPanelVisible !== false
@@ -1245,6 +1247,7 @@ export default {
         return;
       }
       if (this.heroRunning) return;
+      const image = this.$refs.heroImage;
       const fromElement =
         this.mobilePane === 'lyric'
           ? this.$refs.topbarCover
@@ -1252,6 +1255,8 @@ export default {
       const fromRect = fromElement?.getBoundingClientRect();
       if (
         !this.hasCoverImage ||
+        !image?.complete ||
+        !image.naturalWidth ||
         !fromRect ||
         !fromRect.width ||
         !fromRect.height ||
@@ -1268,8 +1273,7 @@ export default {
       this.cancelHero();
       this.stopHeroSettling();
       this.heroRunning = true;
-      this.hero = {
-        src: this.imageUrl,
+      const hero = {
         style: {
           left: `${fromRect.left}px`,
           top: `${fromRect.top}px`,
@@ -1277,12 +1281,12 @@ export default {
           height: `${fromRect.height}px`,
           borderRadius: `${Math.min(fromRadius, fromRect.width / 2)}px`,
           transform: 'translate3d(0, 0, 0) scale(1)',
-          transition: `transform ${HERO_DURATION}ms ${HERO_EASING}, border-radius ${HERO_DURATION}ms ${HERO_EASING}`,
         },
       };
+      this.hero = hero;
       this.mobilePane = pane;
       await this.$nextTick();
-      if (!this.hero) return;
+      if (this.hero !== hero) return;
       const toElement =
         pane === 'lyric' ? this.$refs.topbarCover : this.$refs.coverArt;
       let toRect = toElement ? toElement.getBoundingClientRect() : null;
@@ -1297,13 +1301,22 @@ export default {
         toElement,
         pane === 'lyric' ? HERO_THUMBNAIL_RADIUS : HERO_COVER_RADIUS
       );
+      // 始终按大图尺寸绘制，避免把已栅格化的缩略图放大十几倍。
+      const size = Math.max(fromRect.width, toRect.width);
+      const scale = fromRect.width / size;
+      Object.assign(hero.style, {
+        width: `${size}px`,
+        height: `${size}px`,
+        transform: `translate3d(0, 0, 0) scale(${scale})`,
+        borderRadius: `${fromRadius / scale}px`,
+      });
       if (pane === 'lyric' && this.lyricAlignPromise) {
         // 重排结束前先让 Hero 停在起点，避免浏览器恢复渲染时过渡已经走掉半程
         await this.lyricAlignPromise;
+        if (this.hero !== hero) return;
         this.lyricAlignPromise = null;
-        if (!this.hero) return;
       }
-      this.startHero(fromRect, toRect, toRadius);
+      this.startHero(fromRect, toRect, fromRadius, toRadius, size);
     },
     /** 读取元素实际圆角；目标元素不可用时回退到对应布局的圆角常量 */
     readHeroRadius(element, fallback) {
@@ -1361,40 +1374,70 @@ export default {
     /**
      * 用固定定位的封面层从起点矩形移动到终点矩形。
      *
-     * 起始样式已经由 switchPane 与面板切换一起提交；这里先强制浏览器算一次
-     * 起始位置的样式，再写目标值，过渡才会从当前位置连续开始。
+     * 起始样式已随面板切换一起提交。位置、缩放和视觉圆角共用相同的进度。
      */
-    startHero(fromRect, toRect, toRadius) {
-      const scale = toRect.width / fromRect.width;
-      const targetTransform = `translate3d(${toRect.left - fromRect.left}px, ${
-        toRect.top - fromRect.top
-      }px, 0) scale(${scale})`;
-      // 图层缩放会同步缩放圆角，按目标元素的实际圆角补偿，交接时不会跳变
-      const targetRadius = `${toRadius / scale}px`;
+    startHero(fromRect, toRect, fromRadius, toRadius, size) {
+      const hero = this.hero;
       window.requestAnimationFrame(() => {
-        if (!this.hero) return;
+        if (this.hero !== hero) return;
         const layer = this.$refs.heroLayer;
-        if (!layer) return;
-        // 先让浏览器按起始位置算一次样式，再写目标值
-        layer.getBoundingClientRect();
-        // 起飞时再开始两侧元素的交叉淡入淡出，避免面板切换瞬间硬切
+        if (!layer) return this.finishHero();
+        const dx = toRect.left - fromRect.left;
+        const dy = toRect.top - fromRect.top;
+        // 缩放和圆角独立插值会在中途形成很大的圆角。按每个时刻的可见宽度
+        // 反算半径，缩略图附近多采样，位移和圆角共用同一个动画时钟。
+        const frame = p => {
+          const scale =
+            (fromRect.width + (toRect.width - fromRect.width) * p) / size;
+          const radius = fromRadius + (toRadius - fromRadius) * p;
+          return {
+            offset: p,
+            transform: `translate3d(${dx * p}px, ${
+              dy * p
+            }px, 0) scale(${scale})`,
+            borderRadius: `${radius / scale}px`,
+          };
+        };
+        const end = frame(1);
         this.heroFlying = true;
-        this.hero.style.transform = targetTransform;
-        this.hero.style.borderRadius = targetRadius;
+        if (layer.animate) {
+          const frames = Array.from({ length: 33 }, (_, i) => {
+            const t = i / 32;
+            return frame(
+              fromRect.width < toRect.width ? t * t : 1 - (1 - t) ** 2
+            );
+          });
+          this.heroAnimation = layer.animate(frames, {
+            duration: HERO_DURATION,
+            easing: HERO_EASING,
+            fill: 'both',
+          });
+          this.heroAnimation.onfinish = () => {
+            if (this.hero === hero) this.finishHero();
+          };
+        } else {
+          layer.getBoundingClientRect();
+          hero.style.transition = `transform ${HERO_DURATION}ms ${HERO_EASING}, border-radius ${HERO_DURATION}ms ${HERO_EASING}`;
+        }
+        hero.style.transform = end.transform;
+        hero.style.borderRadius = end.borderRadius;
+        this.heroTimer = window.setTimeout(() => {
+          if (this.hero === hero) this.finishHero();
+        }, HERO_DURATION + 160);
       });
-      if (this.heroTimer) clearTimeout(this.heroTimer);
-      this.heroTimer = window.setTimeout(() => {
-        this.heroTimer = 0;
-        this.finishHero();
-      }, HERO_DURATION + 160);
     },
-    /** 过渡真正走完后再交接，避免定时器把动画提前截断 */
+    /** 不支持 Web Animations 的浏览器使用 CSS 过渡完成事件。 */
     onHeroTransitionEnd(event) {
       if (event.target !== this.$refs.heroLayer) return;
       if (event.propertyName !== 'transform') return;
       this.finishHero();
     },
     finishHero() {
+      if (this.heroAnimation) {
+        this.heroAnimation.onfinish = null;
+        this.heroAnimation.cancel();
+        this.heroAnimation = null;
+      }
       if (this.heroTimer) {
         clearTimeout(this.heroTimer);
         this.heroTimer = 0;
@@ -1853,6 +1896,7 @@ export default {
       const cover = this.currentTrack.al?.picUrl || '';
       // 同专辑切歌时复用现有图片、进行中的配色请求和加载状态。
       if (this.displayCover !== cover) {
+        if (this.heroRunning) this.cancelHero();
         this.displayCover = cover;
         this.coverLoading = !!cover;
         this.coverRequestToken++;
@@ -2272,8 +2316,8 @@ export default {
     width: var(--lyrics-cover-size);
     // blur 留在容器上，图层切换只改透明度，投影的模糊程度不会随之变化
     filter: blur(16px) opacity(0.6);
-    opacity: 1;
-    // Hero 落位时投影从 0 淡入，避免大封面出现后阴影生硬地跳出来
+    opacity: var(--shadow-opacity, 1);
+    // Hero 结束后投影逐渐出现
     transition: opacity 320ms ease;
     transform: scale(0.92, 0.96);
     z-index: -1;
@@ -2406,10 +2450,7 @@ export default {
 // 用 visibility 而不是 opacity：动画结束移除本类时目标立即出现，
 // 不会先经过 opacity 过渡再淡入，交接处不会闪一下。
 .lyrics-page.hero-running {
-  // 只隐藏真实封面图像与加载动画，投影单独处理：收缩时投影跟着淡出，
-  // 展开落位后投影再从 0 淡入
-  .left-side .cover-image,
-  .left-side .loading-spinner,
+  .left-side .cover-container,
   .lyric-topbar-cover {
     visibility: hidden;
     transition: none;
@@ -2871,12 +2912,18 @@ export default {
   }
   // 平板竖屏的三段留白由可用高度决定，左右边界沿用封面宽度。
   &.tablet-portrait {
+    --cover-shadow: 0 9px 21px rgba(0, 0, 0, 0.24),
+      0 1px 3px rgba(0, 0, 0, 0.14);
+    --shadow-opacity: 0.38;
     --tablet-width: min(
       calc(var(--usable-width) * 0.72),
       calc(var(--room) * 0.5),
       max(158px, calc(var(--room) - 342px)),
       42rem
     );
+    .lyrics-hero {
+      box-shadow: var(--cover-shadow);
+    }
     .back-button {
       opacity: 0.48;
       --pane-fade-opacity: 0.48;
@@ -2904,11 +2951,7 @@ export default {
           border-radius: clamp(9px, 1.5vw, 16px);
         }
         .cover-container {
-          box-shadow: 0 9px 21px rgba(0, 0, 0, 0.24),
-            0 1px 3px rgba(0, 0, 0, 0.14);
-        }
-        .shadow {
-          opacity: 0.38;
+          box-shadow: var(--cover-shadow);
         }
       }
       .controls {
